@@ -14,29 +14,34 @@ Usage:
 import json
 import os
 import sys
+import uuid
+from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.core.logging import get_logger, setup_logging
-from app.db.models import ExperienceNode, Project, SkillsProfile, User
+from app.db.models import ExperienceNode, Project, Refraction, SkillsProfile, User
 from app.services.embedding_service import embedding_service
 
 logger = get_logger(__name__)
 
-DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data")
+DATA_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data"
+)
 DEFAULT_PROFILE_PATH = os.path.join(DATA_DIR, "master_profile.json")
 
 
-def load_profile(path: str) -> dict:
+def load_profile(path: str) -> dict[str, Any]:
     """Load the master profile JSON file."""
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    with open(path, encoding="utf-8") as f:
+        data: dict[str, Any] = json.load(f)
+        return data
 
 
-def get_or_create_user(db: Session, profile: dict) -> User:
+def get_or_create_user(db: Session, profile: dict[str, Any]) -> User:
     """Find existing user by email or create a new one."""
-    email = profile["personal_info"]["email"]
+    email = str(profile["personal_info"]["email"])
     user = db.query(User).filter(User.email == email).first()
     if user:
         logger.info(f"Found existing user: {email} (id={user.id})")
@@ -50,24 +55,33 @@ def get_or_create_user(db: Session, profile: dict) -> User:
         )
         db.add(user)
         logger.info(f"Created new user: {email}")
-    db.flush()  # ensure user.id is available
+    db.flush()
     return user
 
 
-def clear_user_data(db: Session, user_id) -> dict:
+def clear_user_data(db: Session, user_id: uuid.UUID) -> dict[str, int]:
     """Delete existing records for a user to allow clean re-ingestion."""
-    counts = {}
-    counts["experience_nodes"] = db.query(ExperienceNode).filter(ExperienceNode.user_id == user_id).delete()
+    counts: dict[str, int] = {}
+    counts["refractions"] = (
+        db.query(Refraction).filter(Refraction.user_id == user_id).delete()
+    )
+    counts["experience_nodes"] = (
+        db.query(ExperienceNode).filter(ExperienceNode.user_id == user_id).delete()
+    )
     counts["projects"] = db.query(Project).filter(Project.user_id == user_id).delete()
-    counts["skills"] = db.query(SkillsProfile).filter(SkillsProfile.user_id == user_id).delete()
+    counts["skills"] = (
+        db.query(SkillsProfile).filter(SkillsProfile.user_id == user_id).delete()
+    )
     logger.info(f"Cleared existing data for user {user_id}: {counts}")
     return counts
 
 
-def ingest_experience(db: Session, user_id, experience_entries: list) -> int:
+def ingest_experience(
+    db: Session, user_id: uuid.UUID, experience_entries: list[dict[str, Any]]
+) -> int:
     """Create ExperienceNode records — one per bullet point."""
-    texts_to_embed = []
-    nodes = []
+    texts_to_embed: list[str] = []
+    nodes: list[dict[str, Any]] = []
 
     for entry in experience_entries:
         company = entry["company"]
@@ -78,18 +92,19 @@ def ingest_experience(db: Session, user_id, experience_entries: list) -> int:
             raw_text = bullet["text"]
             tags = bullet.get("tags", [])
             texts_to_embed.append(raw_text)
-            nodes.append({
-                "company": company,
-                "role": role,
-                "duration": duration,
-                "raw_text": raw_text,
-                "tags": tags,
-            })
+            nodes.append(
+                {
+                    "company": company,
+                    "role": role,
+                    "duration": duration,
+                    "raw_text": raw_text,
+                    "tags": tags,
+                }
+            )
 
-    # Batch embed all bullet texts
     embeddings = embedding_service.embed_texts(texts_to_embed)
 
-    for node_data, emb in zip(nodes, embeddings):
+    for node_data, emb in zip(nodes, embeddings, strict=True):
         node = ExperienceNode(
             user_id=user_id,
             company=node_data["company"],
@@ -104,16 +119,18 @@ def ingest_experience(db: Session, user_id, experience_entries: list) -> int:
     return len(nodes)
 
 
-def ingest_projects(db: Session, user_id, projects: list) -> int:
+def ingest_projects(
+    db: Session, user_id: uuid.UUID, projects: list[dict[str, Any]]
+) -> int:
     """Create Project records."""
-    texts = [p["description"] for p in projects]
+    texts = [str(p.get("description") or "") for p in projects]
     embeddings = embedding_service.embed_texts(texts)
 
-    for proj, emb in zip(projects, embeddings):
+    for proj, emb in zip(projects, embeddings, strict=True):
         record = Project(
             user_id=user_id,
             name=proj["name"],
-            description=proj["description"],
+            description=proj.get("description"),
             tags=proj.get("tags", []),
             embedding=str(emb) if emb else None,
         )
@@ -122,7 +139,7 @@ def ingest_projects(db: Session, user_id, projects: list) -> int:
     return len(projects)
 
 
-def ingest_skills(db: Session, user_id, skills: dict) -> int:
+def ingest_skills(db: Session, user_id: uuid.UUID, skills: dict[str, list[str]]) -> int:
     """Create SkillsProfile records — one per skill."""
     count = 0
     for category, skill_list in skills.items():
@@ -137,7 +154,7 @@ def ingest_skills(db: Session, user_id, skills: dict) -> int:
     return count
 
 
-def run_ingestion(profile_path: str = DEFAULT_PROFILE_PATH) -> dict:
+def run_ingestion(profile_path: str = DEFAULT_PROFILE_PATH) -> dict[str, Any]:
     """Execute the full ingestion pipeline. Returns a summary dict."""
     logger.info(f"Starting ingestion from: {profile_path}")
     profile = load_profile(profile_path)
@@ -153,7 +170,7 @@ def run_ingestion(profile_path: str = DEFAULT_PROFILE_PATH) -> dict:
 
         db.commit()
 
-        summary = {
+        summary: dict[str, Any] = {
             "user_email": user.email,
             "user_id": str(user.id),
             "cleared": cleared,
@@ -186,5 +203,7 @@ if __name__ == "__main__":
     print(f"  User:       {result['user_email']} ({result['user_id']})")
     print(f"  Cleared:    {result['cleared']}")
     print(f"  Created:    {result['created']}")
-    print(f"  Embeddings: {'✅ Enabled' if result['embeddings_enabled'] else '⚠️  Disabled (no OPENAI_API_KEY)'}")
+    print(
+        f"  Embeddings: {'✅ Enabled' if result['embeddings_enabled'] else '⚠️  Disabled (no OPENAI_API_KEY)'}"
+    )
     print("=" * 60)

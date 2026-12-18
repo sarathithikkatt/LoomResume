@@ -1,15 +1,16 @@
 """
 Job Description analysis and hybrid matching service.
 
-Combines pgvector cosine similarity (semantic) with keyword set overlap (lexical/ATS)
-to produce a comprehensive match score between a user's profile and a job description.
+Combines pgvector cosine similarity (semantic) with canonicalized keyword set overlap
+(lexical/ATS) to produce a comprehensive match score between a user's profile and a JD.
 """
 
-import uuid
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.aliases import canonical_key_map, canonical_key_set
 from app.core.logging import get_logger
 from app.db.models import ExperienceNode, JDSession, Project, SkillsProfile, User
 from app.services.embedding_service import embedding_service
@@ -44,62 +45,70 @@ Be exhaustive — include abbreviations and full names (e.g. both "k8s" and "Kub
 class JDService:
     """Job Description analysis and matching engine."""
 
-    async def analyze_jd(self, jd_text: str, user_email: str, db: Session) -> dict:
+    async def analyze_jd(
+        self,
+        jd_text: str,
+        user_email: str | None,
+        db: Session,
+        user_id: str | None = None,
+    ) -> dict[str, Any]:
         """
         Analyze a job description: extract keywords via LLM, compute embedding, store session.
 
         Returns the JDSession data as a dict.
         """
-        # Find the user
-        user = db.query(User).filter(User.email == user_email).first()
+        user: User | None = None
+        if user_id:
+            user = db.query(User).filter(User.id == user_id).first()
+        elif user_email:
+            user = db.query(User).filter(User.email == user_email).first()
         if not user:
-            raise ValueError(f"User not found: {user_email}")
+            raise ValueError(f"User not found: {user_id or user_email}")
 
-        # Extract structured data via LLM
         logger.info(f"Analyzing JD for user={user_email} ({len(jd_text)} chars)")
         analysis = await llm_service.generate_json(
             prompt=JD_ANALYSIS_PROMPT.format(jd_text=jd_text),
             system_prompt="You are an expert technical recruiter and ATS keyword optimizer.",
         )
 
-        # Compute JD embedding
         jd_embedding = embedding_service.embed_text(jd_text)
 
-        # Store the session
+        keywords = list(analysis.get("keywords", []) or [])
+        technologies = list(analysis.get("technologies", []) or [])
+
         session = JDSession(
             user_id=user.id,
             jd_text=jd_text,
-            keywords=analysis.get("keywords", []) + analysis.get("technologies", []),
+            keywords=keywords + technologies,
             jd_embedding=str(jd_embedding) if jd_embedding else None,
         )
         db.add(session)
         db.flush()
 
-        result = {
+        result: dict[str, Any] = {
             "session_id": str(session.id),
-            "keywords": analysis.get("keywords", []),
+            "keywords": keywords,
             "soft_skills": analysis.get("soft_skills", []),
             "years_experience": analysis.get("years_experience"),
             "role_level": analysis.get("role_level", "Mid"),
-            "technologies": analysis.get("technologies", []),
+            "technologies": technologies,
             "domain": analysis.get("domain"),
         }
 
         db.commit()
-        logger.info(f"JD session created: {session.id} with {len(result['keywords'])} keywords")
+        logger.info(
+            f"JD session created: {session.id} with {len(result['keywords'])} keywords"
+        )
         return result
 
-    def score_match(self, jd_session_id: str, user_id: str, db: Session) -> dict:
+    def score_match(
+        self, jd_session_id: str, user_id: str, db: Session
+    ) -> dict[str, Any]:
         """
         Compute hybrid alignment score between a JD session and a user's profile.
 
-        Returns:
-            overall_score: weighted blend (0-100)
-            semantic_score: pgvector cosine similarity average of top-K (0-100)
-            keyword_score: keyword set overlap (0-100)
-            present_keywords: keywords found in user's profile
-            missing_keywords: keywords NOT found in user's profile
-            top_matches: ranked experience nodes with similarity scores
+        Uses canonical alias normalization for the 40% lexical overlap score while
+        preserving original JD display casing for present/missing keyword badges.
         """
         session = db.query(JDSession).filter(JDSession.id == jd_session_id).first()
         if not session:
@@ -107,11 +116,14 @@ class JDService:
 
         # ── Semantic Score (pgvector cosine similarity) ─────────────
         semantic_score = 0.0
-        top_matches = []
+        top_matches: list[dict[str, Any]] = []
 
-        if session.jd_embedding:
-            # Query experience nodes by cosine similarity
-            embedding_str = session.jd_embedding if isinstance(session.jd_embedding, str) else str(session.jd_embedding)
+        if session.jd_embedding is not None:
+            embedding_str = (
+                session.jd_embedding
+                if isinstance(session.jd_embedding, str)
+                else str(session.jd_embedding)
+            )
             results = db.execute(
                 text("""
                     SELECT id, company, role, raw_text,
@@ -135,11 +147,9 @@ class JDService:
                     }
                     for r in results
                 ]
-                # Average of top-5 similarities, scaled to 0-100
                 top_sims = [float(r.similarity) for r in results[:5]]
                 semantic_score = round((sum(top_sims) / len(top_sims)) * 100, 1)
 
-            # Also check projects
             proj_results = db.execute(
                 text("""
                     SELECT id, name, description,
@@ -154,45 +164,73 @@ class JDService:
 
             if proj_results:
                 for r in proj_results:
-                    top_matches.append({
-                        "node_id": str(r.id),
-                        "company": "PROJECT",
-                        "role": r.name,
-                        "raw_text": (r.description or "")[:200],
-                        "similarity": round(float(r.similarity), 4),
-                    })
+                    top_matches.append(
+                        {
+                            "node_id": str(r.id),
+                            "company": "PROJECT",
+                            "role": r.name,
+                            "raw_text": (r.description or "")[:200],
+                            "similarity": round(float(r.similarity), 4),
+                        }
+                    )
 
-        # ── Keyword Score (set overlap) ─────────────────────────────
-        jd_keywords = {k.lower().strip() for k in (session.keywords or [])}
+        # ── Keyword Score (canonicalized set overlap) ───────────────
+        raw_jd_keywords = [str(k) for k in list(session.keywords or []) if k]
+        jd_canon_to_display = canonical_key_map(raw_jd_keywords)
+        jd_canon_keys = set(jd_canon_to_display.keys())
 
-        # Gather all user tags + skill names
-        user_tags = set()
-        exp_tags = db.query(ExperienceNode.tags).filter(
-            ExperienceNode.user_id == user_id,
-            ExperienceNode.tags.isnot(None),
-        ).all()
+        raw_user_tokens: list[str] = []
+        exp_tags = (
+            db.query(ExperienceNode.tags)
+            .filter(
+                ExperienceNode.user_id == user_id,
+                ExperienceNode.tags.isnot(None),
+            )
+            .all()
+        )
         for (tags,) in exp_tags:
             if tags:
-                user_tags.update(t.lower().strip() for t in tags)
+                raw_user_tokens.extend(str(t) for t in tags if t)
 
-        proj_tags = db.query(Project.tags).filter(
-            Project.user_id == user_id,
-            Project.tags.isnot(None),
-        ).all()
+        proj_tags = (
+            db.query(Project.tags)
+            .filter(
+                Project.user_id == user_id,
+                Project.tags.isnot(None),
+            )
+            .all()
+        )
         for (tags,) in proj_tags:
             if tags:
-                user_tags.update(t.lower().strip() for t in tags)
+                raw_user_tokens.extend(str(t) for t in tags if t)
 
-        skill_names = db.query(SkillsProfile.skill_name).filter(
-            SkillsProfile.user_id == user_id,
-        ).all()
+        skill_names = (
+            db.query(SkillsProfile.skill_name)
+            .filter(
+                SkillsProfile.user_id == user_id,
+            )
+            .all()
+        )
         for (name,) in skill_names:
             if name:
-                user_tags.add(name.lower().strip())
+                raw_user_tokens.append(str(name))
 
-        present = jd_keywords & user_tags
-        missing = jd_keywords - user_tags
-        keyword_score = round((len(present) / max(len(jd_keywords), 1)) * 100, 1)
+        user_canon_keys = canonical_key_set(raw_user_tokens)
+
+        present_canon = jd_canon_keys & user_canon_keys
+        missing_canon = jd_canon_keys - user_canon_keys
+
+        present_keywords = sorted(
+            (jd_canon_to_display[c] for c in present_canon),
+            key=str.lower,
+        )
+        missing_keywords = sorted(
+            (jd_canon_to_display[c] for c in missing_canon),
+            key=str.lower,
+        )
+        keyword_score = round(
+            (len(present_canon) / max(len(jd_canon_keys), 1)) * 100, 1
+        )
 
         # ── Overall Score (weighted blend) ──────────────────────────
         overall_score = round(0.6 * semantic_score + 0.4 * keyword_score, 1)
@@ -201,23 +239,29 @@ class JDService:
             "overall_score": overall_score,
             "semantic_score": semantic_score,
             "keyword_score": keyword_score,
-            "present_keywords": sorted(present),
-            "missing_keywords": sorted(missing),
-            "top_matches": sorted(top_matches, key=lambda x: x["similarity"], reverse=True),
+            "present_keywords": present_keywords,
+            "missing_keywords": missing_keywords,
+            "top_matches": sorted(
+                top_matches, key=lambda x: x["similarity"], reverse=True
+            ),
         }
 
     def find_relevant_nodes(
         self, jd_session_id: str, user_id: str, db: Session, top_k: int = 10
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         """Find the most relevant experience nodes for a JD using pgvector cosine similarity."""
         session = db.query(JDSession).filter(JDSession.id == jd_session_id).first()
-        if not session or not session.jd_embedding:
+        if not session or session.jd_embedding is None:
             return []
 
-        embedding_str = session.jd_embedding if isinstance(session.jd_embedding, str) else str(session.jd_embedding)
+        embedding_str = (
+            session.jd_embedding
+            if isinstance(session.jd_embedding, str)
+            else str(session.jd_embedding)
+        )
         results = db.execute(
             text("""
-                SELECT id, company, role, raw_text, tags,
+                SELECT id, company, role, duration, raw_text, tags,
                        1 - (embedding <=> CAST(:embedding AS vector)) as similarity
                 FROM experience_nodes
                 WHERE user_id = :user_id AND embedding IS NOT NULL
@@ -232,6 +276,7 @@ class JDService:
                 "node_id": str(r.id),
                 "company": r.company,
                 "role": r.role,
+                "duration": r.duration,
                 "raw_text": r.raw_text,
                 "tags": r.tags,
                 "similarity": round(float(r.similarity), 4),

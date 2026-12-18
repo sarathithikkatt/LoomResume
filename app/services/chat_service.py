@@ -2,6 +2,8 @@
 Chat orchestration service for the LoomResume conversational interface.
 """
 
+from collections.abc import AsyncIterator
+
 from app.core.logging import get_logger
 from app.services.llm_service import llm_service
 
@@ -23,6 +25,14 @@ Tone: Professional, direct, high-signal, engineering-focused. Never invent accom
 class ChatService:
     """Manages chat requests with Loom identity context."""
 
+    @staticmethod
+    def _effective_prompt(system_prompt: str | None) -> str:
+        return (
+            f"{LOOM_SYSTEM_PROMPT}\n\n{system_prompt}"
+            if system_prompt
+            else LOOM_SYSTEM_PROMPT
+        )
+
     async def chat(
         self,
         message: str,
@@ -30,11 +40,25 @@ class ChatService:
         system_prompt: str | None = None,
         temperature: float = 0.7,
     ) -> str:
-        effective_system_prompt = (
-            f"{LOOM_SYSTEM_PROMPT}\n\n{system_prompt}" if system_prompt else LOOM_SYSTEM_PROMPT
-        )
+        effective_system_prompt = self._effective_prompt(system_prompt)
         logger.info(f"ChatService processing message: length={len(message)}")
         return await llm_service.generate(
+            prompt=message,
+            model=model,
+            system_prompt=effective_system_prompt,
+            temperature=temperature,
+        )
+
+    def stream_chat(
+        self,
+        message: str,
+        model: str | None = None,
+        system_prompt: str | None = None,
+        temperature: float = 0.7,
+    ) -> AsyncIterator[str]:
+        effective_system_prompt = self._effective_prompt(system_prompt)
+        logger.info(f"ChatService streaming message: length={len(message)}")
+        return llm_service.stream_generate(
             prompt=message,
             model=model,
             system_prompt=effective_system_prompt,

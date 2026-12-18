@@ -8,7 +8,11 @@ Supports:
 Provider is auto-selected based on available config.
 """
 
+from typing import Any
+
 import httpx
+from pydantic import SecretStr
+
 from app.core.config import settings
 from app.core.logging import get_logger
 
@@ -24,12 +28,11 @@ EMBEDDING_DIMS = {
 class EmbeddingService:
     """Generates text embeddings via Ollama or OpenAI."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._provider: str | None = None
         self._model: str | None = None
-        self._openai_client = None
+        self._openai_client: Any = None
 
-        # Prefer Ollama (free, local) → then OpenAI
         if settings.EMBEDDING_PROVIDER == "ollama" or (
             settings.EMBEDDING_PROVIDER == "auto" and not settings.OPENAI_API_KEY
         ):
@@ -41,11 +44,14 @@ class EmbeddingService:
             self._model = "text-embedding-3-small"
             try:
                 from langchain_openai import OpenAIEmbeddings
+
                 self._openai_client = OpenAIEmbeddings(
                     model=self._model,
-                    api_key=settings.OPENAI_API_KEY,
+                    api_key=SecretStr(settings.OPENAI_API_KEY),
                 )
-                logger.info("EmbeddingService initialised with OpenAI text-embedding-3-small")
+                logger.info(
+                    "EmbeddingService initialised with OpenAI text-embedding-3-small"
+                )
             except ImportError:
                 logger.error("langchain-openai not installed, falling back to Ollama")
                 self._provider = "ollama"
@@ -63,6 +69,8 @@ class EmbeddingService:
     @property
     def dimensions(self) -> int:
         """Return the embedding dimensions for the current model."""
+        if not self._model:
+            return 768
         return EMBEDDING_DIMS.get(self._model, 768)
 
     def embed_text(self, text: str) -> list[float] | None:
@@ -72,8 +80,9 @@ class EmbeddingService:
         try:
             if self._provider == "ollama":
                 return self._ollama_embed(text)
-            else:
-                return self._openai_client.embed_query(text)
+            if self._openai_client is not None:
+                return [float(x) for x in self._openai_client.embed_query(text)]
+            return None
         except Exception as e:
             logger.error(f"Embedding failed for text ({len(text)} chars): {e}")
             return None
@@ -85,8 +94,10 @@ class EmbeddingService:
         try:
             if self._provider == "ollama":
                 return [self._ollama_embed(t) for t in texts]
-            else:
-                return self._openai_client.embed_documents(texts)
+            if self._openai_client is not None:
+                docs: list[list[float]] = self._openai_client.embed_documents(texts)
+                return list(docs)
+            return [None] * len(texts)
         except Exception as e:
             logger.error(f"Batch embedding failed ({len(texts)} texts): {e}")
             return [None] * len(texts)
@@ -100,7 +111,8 @@ class EmbeddingService:
         )
         response.raise_for_status()
         data = response.json()
-        return data["embeddings"][0]
+        raw_emb: list[float] = data["embeddings"][0]
+        return [float(x) for x in raw_emb]
 
 
 # Module-level singleton

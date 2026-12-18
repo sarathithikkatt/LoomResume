@@ -3,7 +3,9 @@ Unit tests for RetrievalService.
 """
 
 from unittest.mock import MagicMock
+
 import pytest
+
 from app.services.retrieval_service import RetrievalService
 
 

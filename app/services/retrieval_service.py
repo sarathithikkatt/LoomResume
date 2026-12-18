@@ -3,8 +3,10 @@ Retrieval service for semantic, keyword, and hybrid search across ExperienceNode
 """
 
 from typing import Any
+
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+
 from app.core.logging import get_logger
 from app.db.models import Refraction
 
@@ -94,11 +96,15 @@ class RetrievalService:
         """Fetch refractions for a given set of experience node IDs and lens."""
         if not node_ids:
             return {}
-        refractions = db.query(Refraction).filter(
-            Refraction.user_id == user_id,
-            Refraction.lens == lens,
-            Refraction.source_id.in_(node_ids),
-        ).all()
+        refractions = (
+            db.query(Refraction)
+            .filter(
+                Refraction.user_id == user_id,
+                Refraction.lens == lens,
+                Refraction.source_id.in_(node_ids),
+            )
+            .all()
+        )
         return {str(r.source_id): r.reframed_text for r in refractions}
 
 
