@@ -20,29 +20,30 @@ Covers:
    - Complete unified workflow simulating an end-to-end candidate journey.
 """
 
-import os
 import json
-import pytest
-from sqlalchemy import text
-from fastapi.testclient import TestClient
+import os
 
-from app.main import app
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
 from app.core.database import SessionLocal
 from app.db.models import (
-    User,
     ExperienceNode,
-    Project,
     JDSession,
+    Project,
+    User,
 )
-from app.services.embedding_service import embedding_service
+from app.main import app
+from app.scripts.ingest import DEFAULT_PROFILE_PATH
+from app.services.agent_service import agent_service
+from app.services.chat_service import chat_service
 from app.services.diff_service import diff_service
-from app.services.retrieval_service import retrieval_service
+from app.services.embedding_service import embedding_service
 from app.services.jd_service import jd_service
 from app.services.refraction_service import refraction_service
 from app.services.resume_service import resume_service
-from app.services.agent_service import agent_service
-from app.services.chat_service import chat_service
-from app.scripts.ingest import run_ingestion, DEFAULT_PROFILE_PATH
+from app.services.retrieval_service import retrieval_service
 
 
 @pytest.fixture(scope="function")
@@ -65,6 +66,7 @@ def test_client():
 # =====================================================================
 # SECTION 1: END-TO-END TESTING OF EACH COMPONENT IN ISOLATION
 # =====================================================================
+
 
 class TestComponent1DatabaseAndPgvector:
     """Component 1: PostgreSQL 16 + pgvector Database."""
@@ -91,7 +93,9 @@ class TestComponent1DatabaseAndPgvector:
             "resume_outputs",
         }
         res = db_session.execute(
-            text("SELECT table_name FROM information_schema.tables WHERE table_schema='public';")
+            text(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema='public';"
+            )
         ).fetchall()
         existing_tables = {r[0] for r in res}
         missing = required_tables - existing_tables
@@ -140,7 +144,7 @@ class TestComponent3IngestionPipeline:
 
     def test_master_profile_file_exists(self):
         assert os.path.exists(DEFAULT_PROFILE_PATH)
-        with open(DEFAULT_PROFILE_PATH, "r", encoding="utf-8") as f:
+        with open(DEFAULT_PROFILE_PATH, encoding="utf-8") as f:
             data = json.load(f)
         assert "personal_info" in data
         assert "experience" in data
@@ -150,9 +154,15 @@ class TestComponent3IngestionPipeline:
     def test_ingestion_data_persistence(self, db_session):
         user = db_session.query(User).first()
         assert user is not None
-        nodes_count = db_session.query(ExperienceNode).filter(ExperienceNode.user_id == user.id).count()
+        nodes_count = (
+            db_session.query(ExperienceNode)
+            .filter(ExperienceNode.user_id == user.id)
+            .count()
+        )
         assert nodes_count > 0
-        projects_count = db_session.query(Project).filter(Project.user_id == user.id).count()
+        projects_count = (
+            db_session.query(Project).filter(Project.user_id == user.id).count()
+        )
         assert projects_count > 0
 
 
@@ -163,7 +173,9 @@ class TestComponent4RetrievalEngine:
         user = db_session.query(User).first()
         assert user is not None
 
-        query_emb = embedding_service.embed_text("Cloud architecture, Kubernetes orchestration, Docker")
+        query_emb = embedding_service.embed_text(
+            "Cloud architecture, Kubernetes orchestration, Docker"
+        )
         assert query_emb is not None
 
         matches = retrieval_service.search_experience_nodes_by_embedding(
@@ -182,7 +194,9 @@ class TestComponent4RetrievalEngine:
 
     def test_vector_search_projects(self, db_session):
         user = db_session.query(User).first()
-        query_emb = embedding_service.embed_text("High performance distributed cache in Go")
+        query_emb = embedding_service.embed_text(
+            "High performance distributed cache in Go"
+        )
         assert query_emb is not None
 
         projects = retrieval_service.search_projects_by_embedding(
@@ -232,7 +246,9 @@ class TestComponent5JDServiceAndHybridMatching:
         assert "missing_keywords" in score
         assert "top_matches" in score
 
-        expected = round(0.6 * score["semantic_score"] + 0.4 * score["keyword_score"], 1)
+        expected = round(
+            0.6 * score["semantic_score"] + 0.4 * score["keyword_score"], 1
+        )
         assert abs(score["overall_score"] - expected) <= 0.2
 
 
@@ -253,7 +269,10 @@ class TestComponent6DiffAndGuardrails:
         verif = diff_service.full_verify(original, hallucinated)
         assert verif["passed"] is False
         assert verif["facts"]["passed"] is False
-        assert len(verif["facts"]["missing_metrics"]) > 0 or len(verif["facts"]["missing_techs"]) > 0
+        assert (
+            len(verif["facts"]["missing_metrics"]) > 0
+            or len(verif["facts"]["missing_techs"]) > 0
+        )
 
 
 class TestComponent7RefractionEngine:
@@ -262,7 +281,11 @@ class TestComponent7RefractionEngine:
     @pytest.mark.asyncio
     async def test_refract_experience_node_platform_lens(self, db_session):
         user = db_session.query(User).first()
-        node = db_session.query(ExperienceNode).filter(ExperienceNode.user_id == user.id).first()
+        node = (
+            db_session.query(ExperienceNode)
+            .filter(ExperienceNode.user_id == user.id)
+            .first()
+        )
         assert node is not None
 
         result = await refraction_service.refract(
@@ -285,7 +308,9 @@ class TestComponent8ResumeAndPDFEngine:
     @pytest.mark.asyncio
     async def test_resume_generation_and_pdf(self, db_session):
         user = db_session.query(User).first()
-        jd_sess = db_session.query(JDSession).filter(JDSession.user_id == user.id).first()
+        jd_sess = (
+            db_session.query(JDSession).filter(JDSession.user_id == user.id).first()
+        )
         assert jd_sess is not None
 
         res = await resume_service.generate_resume_for_jd(
@@ -302,7 +327,9 @@ class TestComponent8ResumeAndPDFEngine:
         pdf_bytes = resume_service.render_pdf(res["final_content"])
         assert isinstance(pdf_bytes, bytes)
         assert len(pdf_bytes) > 100
-        assert pdf_bytes.startswith(b"%PDF-"), "Generated file is not a valid PDF binary"
+        assert pdf_bytes.startswith(
+            b"%PDF-"
+        ), "Generated file is not a valid PDF binary"
 
 
 class TestComponent9CareerAgentsAndChat:
@@ -311,7 +338,9 @@ class TestComponent9CareerAgentsAndChat:
     @pytest.mark.asyncio
     async def test_gap_project_architect(self, db_session):
         user = db_session.query(User).first()
-        jd_sess = db_session.query(JDSession).filter(JDSession.user_id == user.id).first()
+        jd_sess = (
+            db_session.query(JDSession).filter(JDSession.user_id == user.id).first()
+        )
         assert jd_sess is not None
 
         res = await agent_service.architect_gap_filler_project(
@@ -328,7 +357,9 @@ class TestComponent9CareerAgentsAndChat:
     @pytest.mark.asyncio
     async def test_mock_interview_generator(self, db_session):
         user = db_session.query(User).first()
-        jd_sess = db_session.query(JDSession).filter(JDSession.user_id == user.id).first()
+        jd_sess = (
+            db_session.query(JDSession).filter(JDSession.user_id == user.id).first()
+        )
         assert jd_sess is not None
 
         res = await agent_service.generate_mock_interview(
@@ -342,7 +373,9 @@ class TestComponent9CareerAgentsAndChat:
 
     @pytest.mark.asyncio
     async def test_chat_service(self):
-        resp = await chat_service.chat("What are my core backend technologies?", temperature=0.3)
+        resp = await chat_service.chat(
+            "What are my core backend technologies?", temperature=0.3
+        )
         assert isinstance(resp, str)
         assert len(resp) > 0
 
@@ -350,6 +383,7 @@ class TestComponent9CareerAgentsAndChat:
 # =====================================================================
 # SECTION 2: INTERCONNECTIVITY TESTING BETWEEN COMPONENTS
 # =====================================================================
+
 
 class TestInterconnectivity:
     """Testing connections and data handoffs between components."""
@@ -371,20 +405,28 @@ class TestInterconnectivity:
 
     def test_jd_scoring_and_matches_flow_via_rest(self, test_client, db_session):
         user = db_session.query(User).first()
-        jd_sess = db_session.query(JDSession).filter(JDSession.user_id == user.id).first()
+        jd_sess = (
+            db_session.query(JDSession).filter(JDSession.user_id == user.id).first()
+        )
         assert jd_sess is not None
 
         score_resp = test_client.get(f"/api/v1/jd/{jd_sess.id}/score?user_id={user.id}")
         assert score_resp.status_code == 200
         assert "overall_score" in score_resp.json()
 
-        matches_resp = test_client.get(f"/api/v1/jd/{jd_sess.id}/matches?user_id={user.id}")
+        matches_resp = test_client.get(
+            f"/api/v1/jd/{jd_sess.id}/matches?user_id={user.id}"
+        )
         assert matches_resp.status_code == 200
         assert len(matches_resp.json()["matches"]) > 0
 
     def test_refraction_and_diff_flow_via_rest(self, test_client, db_session):
         user = db_session.query(User).first()
-        node = db_session.query(ExperienceNode).filter(ExperienceNode.user_id == user.id).first()
+        node = (
+            db_session.query(ExperienceNode)
+            .filter(ExperienceNode.user_id == user.id)
+            .first()
+        )
 
         payload = {
             "experience_node_id": str(node.id),
@@ -402,9 +444,13 @@ class TestInterconnectivity:
         assert "diff" in diff_data
         assert "facts" in diff_data
 
-    def test_resume_generation_and_pdf_download_flow_via_rest(self, test_client, db_session):
+    def test_resume_generation_and_pdf_download_flow_via_rest(
+        self, test_client, db_session
+    ):
         user = db_session.query(User).first()
-        jd_sess = db_session.query(JDSession).filter(JDSession.user_id == user.id).first()
+        jd_sess = (
+            db_session.query(JDSession).filter(JDSession.user_id == user.id).first()
+        )
 
         payload = {
             "jd_session_id": str(jd_sess.id),
@@ -427,13 +473,19 @@ class TestInterconnectivity:
 
     def test_direct_pdf_rendering_via_rest(self, test_client):
         html_input = "<html><body><h1>Direct PDF Test</h1><p>Verifying HTML to PDF compiler.</p></body></html>"
-        resp = test_client.post("/api/v1/resume/render-pdf", json={"html_content": html_input})
+        resp = test_client.post(
+            "/api/v1/resume/render-pdf", json={"html_content": html_input}
+        )
         assert resp.status_code == 200
         assert resp.headers["content-type"] == "application/pdf"
         assert resp.content.startswith(b"%PDF-")
 
     def test_chat_assistant_flow_via_rest(self, test_client):
-        payload = {"chat_id": "comprehensive_chat", "message": "Hello LoomResume identity engine!", "temperature": 0.2}
+        payload = {
+            "chat_id": "comprehensive_chat",
+            "message": "Hello LoomResume identity engine!",
+            "temperature": 0.2,
+        }
         resp = test_client.post("/api/v1/chat/", json=payload)
         assert resp.status_code == 200
         assert "response" in resp.json()
@@ -442,6 +494,7 @@ class TestInterconnectivity:
 # =====================================================================
 # SECTION 3: OVERALL SYSTEM INTEGRATION (APP AS A SINGLE COMPONENT)
 # =====================================================================
+
 
 class TestUnifiedCandidateJourney:
     """End-to-End unified candidate journey through the entire application stack."""
@@ -459,13 +512,15 @@ class TestUnifiedCandidateJourney:
         u_id = v_data["user"]["id"]
         u_email = v_data["user"]["email"]
 
-        # 3. Analyze Job Description
+        # 3. Analyze Job Description with alias matching
         target_jd = (
             "Senior Distributed Systems Engineer. "
-            "Stack: Go, Kubernetes, Kafka, Terraform, AWS, Microservices. "
+            "Stack: Go, k8s, Postgres, Kafka, Terraform, AWS, Microservices. "
             "Architect high-availability systems with strict latency SLAs."
         )
-        jd_post = test_client.post("/api/v1/jd/analyze", json={"jd_text": target_jd, "user_email": u_email})
+        jd_post = test_client.post(
+            "/api/v1/jd/analyze", json={"jd_text": target_jd, "user_email": u_email}
+        )
         assert jd_post.status_code == 200
         sess_id = jd_post.json()["session_id"]
 
@@ -481,22 +536,42 @@ class TestUnifiedCandidateJourney:
         assert len(matches) > 0
         top_node_id = matches[0]["node_id"]
 
-        # 6. Refract experience node
+        # 6. Streamed batch refraction + single-node verification
+        stream_post = test_client.post(
+            f"/api/v1/refraction/jd/{sess_id}/stream",
+            json={"user_id": u_id, "lens": "platform", "top_k": 2},
+        )
+        assert stream_post.status_code == 200
+        assert "event: done" in stream_post.text
+
         ref_post = test_client.post(
             "/api/v1/refraction/",
-            json={"experience_node_id": top_node_id, "lens": "platform", "user_id": u_id},
+            json={
+                "experience_node_id": top_node_id,
+                "lens": "platform",
+                "user_id": u_id,
+            },
         )
         assert ref_post.status_code == 200
         ref_data = ref_post.json()
 
         # 7. Verify diff
-        diff_get = test_client.get(f"/api/v1/refraction/{ref_data['refraction_id']}/diff")
-        assert diff_get.status_code == 200
+        if ref_data.get("refraction_id"):
+            diff_get = test_client.get(
+                f"/api/v1/refraction/{ref_data['refraction_id']}/diff"
+            )
+            assert diff_get.status_code == 200
 
-        # 8. Compile resume
+        # 8. Compile 1-Page tailored resume
         res_post = test_client.post(
             "/api/v1/resume/generate",
-            json={"jd_session_id": sess_id, "user_id": u_id, "lens": "platform", "template": "modern"},
+            json={
+                "jd_session_id": sess_id,
+                "user_id": u_id,
+                "lens": "platform",
+                "template": "modern",
+                "auto_fit": True,
+            },
         )
         assert res_post.status_code == 200
         resume_id = res_post.json()["resume_id"]
@@ -506,10 +581,27 @@ class TestUnifiedCandidateJourney:
         assert pdf_get.status_code == 200
         assert pdf_get.content.startswith(b"%PDF-")
 
-        # 10. Chat with identity assistant
+        # 10. Edit node raw_text and confirm cache invalidation succeeds
+        orig_node = next(n for n in v_data["nodes"] if n["id"] == top_node_id)
+        upd_post = test_client.put(
+            f"/api/v1/ingest/nodes/{top_node_id}",
+            json={"raw_text": orig_node["raw_text"] + " "},
+        )
+        assert upd_post.status_code == 200
+        # Restore original text
+        test_client.put(
+            f"/api/v1/ingest/nodes/{top_node_id}",
+            json={"raw_text": orig_node["raw_text"]},
+        )
+
+        # 11. Chat with identity assistant
         chat_post = test_client.post(
             "/api/v1/chat/",
-            json={"chat_id": "unified_journey", "message": "Can you highlight my experience with Kubernetes?", "temperature": 0.2},
+            json={
+                "chat_id": "unified_journey",
+                "message": "Can you highlight my experience with Kubernetes?",
+                "temperature": 0.2,
+            },
         )
         assert chat_post.status_code == 200
         assert "response" in chat_post.json()

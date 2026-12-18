@@ -1,32 +1,39 @@
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
 from app.api.v1 import agents, chats, health, ingest, jd, refraction, resume
-from app.core.database import init_db
 from app.core.config import settings
-from app.core.logging import setup_logging, get_logger
+from app.core.database import init_db, validate_embedding_dimensions
+from app.core.logging import get_logger, setup_logging
 
 # Setup logging
 setup_logging()
 logger = get_logger(__name__)
 
+
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Initialize the database on startup
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: ARG001
+    """Initialize database extension and verify pgvector dimension alignment on startup."""
     logger.info(f"--- 🤖 Starting {settings.PROJECT_NAME} ---")
     try:
         init_db()
+        validate_embedding_dimensions()
+    except RuntimeError:
+        raise
     except Exception as e:
         logger.warning(f"Database initialization deferred or failed: {e}")
     yield
-    # Cleanup logic (if any) can go here
     logger.info(f"--- 🤖 Stopping {settings.PROJECT_NAME} ---")
+
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     description="An API for LLM-based resume analysis and generation",
     version=settings.VERSION,
-    lifespan=lifespan
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -45,6 +52,7 @@ app.include_router(jd.router, prefix=f"{settings.API_V1_STR}/jd")
 app.include_router(refraction.router, prefix=f"{settings.API_V1_STR}/refraction")
 app.include_router(resume.router, prefix=f"{settings.API_V1_STR}/resume")
 
+
 @app.get("/")
-def root():
+def root() -> dict[str, str]:
     return {"message": "LOOMRESUME API is running 🚀"}

@@ -5,15 +5,13 @@ These tests require no external services (no DB, no LLM, no API keys).
 """
 
 import pytest
+
 from app.services.diff_service import DiffService
 
 
 @pytest.fixture
 def svc():
     return DiffService()
-
-
-# ── compute_diff ────────────────────────────────────────────────────
 
 
 class TestComputeDiff:
@@ -36,13 +34,12 @@ class TestComputeDiff:
         assert 0.4 < result["similarity_ratio"] < 1.0
 
 
-# ── check_truncation ───────────────────────────────────────────────
-
-
 class TestCheckTruncation:
     def test_not_truncated(self, svc):
         original = "Led team of 5 engineers to deliver the platform on time."
-        rewritten = "Managed a team of 5 engineers, delivering the platform ahead of schedule."
+        rewritten = (
+            "Managed a team of 5 engineers, delivering the platform ahead of schedule."
+        )
         result = svc.check_truncation(original, rewritten)
         assert result["is_truncated"] is False
         assert result["ends_cleanly"] is True
@@ -56,12 +53,15 @@ class TestCheckTruncation:
 
     def test_ends_mid_sentence(self, svc):
         original = "Reduced latency by 40% through caching layer."
-        rewritten = "Reduced latency by 40% through"  # no terminal punct, < 85% length
+        rewritten = "Reduced latency by 40% through"
         result = svc.check_truncation(original, rewritten)
         assert result["ends_cleanly"] is False
+        assert result["is_truncated"] is True
 
-
-# ── verify_facts ────────────────────────────────────────────────────
+    def test_empty_rewritten_is_truncated(self, svc):
+        result = svc.check_truncation("Reduced latency by 40%.", "   ")
+        assert result["is_truncated"] is True
+        assert result["ends_cleanly"] is False
 
 
 class TestVerifyFacts:
@@ -70,32 +70,120 @@ class TestVerifyFacts:
         rewritten = "Achieved a 40% latency reduction by implementing Redis caching in Python on AWS."
         result = svc.verify_facts(original, rewritten)
         assert result["passed"] is True
-        assert len(result["missing_metrics"]) == 0
-        assert len(result["missing_techs"]) == 0
+        assert result["numeric_preservation"] == 1.0
+        assert result["tech_preservation"] == 1.0
+        assert result["missing_metrics"] == []
+        assert result["missing_techs"] == []
+        assert result["fabricated_metrics"] == []
+        assert result["fabricated_tech"] == []
 
-    def test_missing_metric(self, svc):
-        original = "Improved throughput by 300% and reduced errors by 50% using Kafka."
-        rewritten = "Significantly improved throughput and reduced errors using Kafka."
-        result = svc.verify_facts(original, rewritten)
-        # 300% and 50% are missing
-        assert len(result["missing_metrics"]) >= 1
-
-    def test_missing_tech(self, svc):
-        original = "Migrated infrastructure from AWS to GCP using Terraform and Docker."
-        rewritten = "Migrated infrastructure to the cloud using infrastructure-as-code tools."
-        result = svc.verify_facts(original, rewritten)
+    def test_diff_01_metric_dropped(self, svc):
+        """DIFF-01: Original has 40% and 500K+; reframed drops 40%."""
+        original = "Scaled platform to 500K+ users while reducing latency by 40%."
+        reframed = "Scaled distributed platform to 500K+ users with improved latency."
+        result = svc.verify_facts(original, reframed)
         assert result["passed"] is False
-        assert len(result["missing_techs"]) > 0
+        assert result["numeric_preservation"] == 0.5
+        assert result["dropped_metrics"] == ["40%"]
 
-    def test_no_facts_still_passes(self, svc):
-        """Text with no extractable facts should still pass."""
+    def test_diff_02_metric_fabricated(self, svc):
+        """DIFF-02: Original has 40%; reframed adds $200K."""
+        original = "Reduced cloud operational overhead by 40%."
+        reframed = "Reduced cloud operational overhead by 40%, saving $200K annually."
+        result = svc.verify_facts(original, reframed)
+        assert result["passed"] is False
+        assert result["fabricated_metrics"] == ["$200k"]
+
+    def test_diff_03_tech_fabricated_not_in_vault(self, svc):
+        """DIFF-03: Original mentions ECS; reframed adds Kubernetes (not in user_skills)."""
+        original = "Migrated production services to ECS with zero downtime."
+        reframed = (
+            "Migrated production services to ECS and Kubernetes with zero downtime."
+        )
+        result = svc.verify_facts(
+            original, reframed, user_skills=["ECS", "AWS", "Docker"]
+        )
+        assert result["passed"] is False
+        assert result["fabricated_tech"] == ["kubernetes"]
+
+    def test_diff_04_tech_allowed_in_vault(self, svc):
+        """DIFF-04: Original mentions ECS; reframed mentions Docker (present in user_skills)."""
+        original = "Migrated production services to ECS with zero downtime."
+        reframed = "Containerized with Docker and migrated production services to ECS with zero downtime."
+        result = svc.verify_facts(
+            original, reframed, user_skills=["ECS", "Docker", "AWS"]
+        )
+        assert result["passed"] is True
+        assert result["fabricated_tech"] == []
+
+    def test_diff_05_zero_metric_bullet(self, svc):
+        """DIFF-05: Original has no numbers; reframed has no numbers -> numeric_preservation=1.0, passed=True."""
         original = "Collaborated with cross-functional teams to deliver the project."
-        rewritten = "Partnered with cross-functional teams to ship the project."
-        result = svc.verify_facts(original, rewritten)
+        reframed = (
+            "Partnered with cross-functional teams to ship the platform initiative."
+        )
+        result = svc.verify_facts(original, reframed)
+        assert result["numeric_preservation"] == 1.0
         assert result["passed"] is True
 
+    def test_missing_tech_below_threshold_fails(self, svc):
+        original = "Migrated infrastructure from AWS to GCP using Terraform and Docker."
+        reframed = (
+            "Migrated infrastructure to the cloud using infrastructure-as-code tools."
+        )
+        result = svc.verify_facts(original, reframed)
+        assert result["passed"] is False
+        assert result["tech_preservation"] < 0.8
+        assert len(result["missing_techs"]) > 0
 
-# ── full_verify ─────────────────────────────────────────────────────
+    def test_tech_threshold_allows_80_percent(self, svc):
+        original = (
+            "Built services using Python, FastAPI, PostgreSQL, Redis, and Docker."
+        )
+        reframed = (
+            "Architected backend services with Python, FastAPI, PostgreSQL, and Redis."
+        )
+        result = svc.verify_facts(original, reframed)
+        assert result["tech_preservation"] == 0.8
+        assert result["passed"] is True
+
+    def test_number_formatting_variants_and_commas(self, svc):
+        original = "Scaled backend to 500,000 users and increased throughput 8× with 50ms latency."
+        reframed = (
+            "Scaled platform to 500K users and improved throughput 8x at 50ms latency."
+        )
+        result = svc.verify_facts(original, reframed)
+        assert result["numeric_preservation"] == 1.0
+        assert result["fabricated_metrics"] == []
+        assert result["passed"] is True
+
+    def test_k8s_and_ec2_not_misread_as_metrics(self, svc):
+        original = "Operated k8s and EC2 clusters for backend workloads."
+        reframed = "Managed k8s and EC2 infrastructure for distributed services."
+        result = svc.verify_facts(original, reframed)
+        assert result["original_metrics"] == []
+        assert result["numeric_preservation"] == 1.0
+        assert result["passed"] is True
+
+    def test_case_sensitive_go_and_rest_avoid_english_false_positives(self, svc):
+        original = "Helped teams go faster while building Python services."
+        reframed = "Enabled engineering teams to move faster with Python services and handle the rest cleanly."
+        result = svc.verify_facts(original, reframed)
+        assert result["passed"] is True
+        assert result["fabricated_tech"] == []
+
+    def test_case_sensitive_go_rest_and_composite_skills(self, svc):
+        original = "Built REST APIs in Go on ECS Fargate."
+        reframed = "Architected RESTful services in Go on ECS Fargate with Docker."
+        result = svc.verify_facts(
+            original,
+            reframed,
+            user_skills=["", "ECS Fargate", "Docker"],
+        )
+        assert result["passed"] is True
+        assert "go" in result["original_techs"]
+        assert "rest" in result["original_techs"]
+        assert result["fabricated_tech"] == []
 
 
 class TestFullVerify:
@@ -111,6 +199,8 @@ class TestFullVerify:
         original = "Maintained a legacy Java application."
         rewritten = "Architected a microservices platform using Python and React, serving 50M users."
         result = svc.full_verify(original, rewritten)
-        # The rewritten text fabricates techs and metrics not in original
-        # This should fail on facts (Java is missing, Python/React are hallucinated additions)
-        assert result["facts"]["passed"] is False or result["truncation"]["is_truncated"] is False
+        assert result["passed"] is False
+        assert result["facts"]["passed"] is False
+        assert "50m" in result["facts"]["fabricated_metrics"]
+        assert "python" in result["facts"]["fabricated_tech"]
+        assert "react" in result["facts"]["fabricated_tech"]
