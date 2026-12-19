@@ -134,6 +134,8 @@ Every subsystem in LoomResume is built around a specific engineering or career-w
 - **SSRF-Safe PDF Rendering + Pure-Python Fallback (`GET /api/v1/resume/{resume_id}/pdf`, `POST /api/v1/resume/render-pdf`):**
   - `validate_html_resource_urls()` and `_SafeURLFetcher` strictly block `file://`, `http://`, `https://`, and relative URLs in resource-fetching tags (`<img>`, `<link>`, `<script>`, `<iframe>`, `<embed>`, `<object data=...>`, CSS `url(...)`, `@import`), allowing only `data:` URIs (and ignoring `<a href>` hyperlinks), returning HTTP `400` on violations.
   - Renders via **WeasyPrint**, falling back to pure-Python **`pydyf`** text-stream PDF output if native GTK3/Pango libraries are unavailable.
+- **Multi-Field Industry Expert Reviewer (`app/services/expert_service.py`, `app/api/v1/experts.py`, `IndustryExpertPanel.tsx`):**
+  - Audits compiled resumes against **8 industry rubrics** (`software_engineering`, `finance`, `product_management`, `data_science`, `design`, `healthcare`, `academia`, `sales_growth` under `app/core/industry_rubrics/`) in two stages: deterministic structural/section/page-count checks followed by an LLM domain audit with DiffService-verified bullet rewrite suggestions that can be applied directly back into the Experience Vault.
 
 ---
 
@@ -147,27 +149,30 @@ Every subsystem in LoomResume is built around a specific engineering or career-w
 
 ---
 
-### 7. Provider-Agnostic AI Layer, Security & Schema Guardrails
+### 7. Provider-Agnostic AI Layer (BYOK), Decoupled Embeddings & Security
 
 **What it is:**
-- **LiteLLM Multi-Provider Abstraction (`app/services/llm_service.py`):** Routes text, JSON (with regex repair + retry), and streaming calls through `litellm.acompletion`, defaulting to local **Ollama (`ollama/llama3.1:8b`)** and supporting per-request `model` overrides on chat, refraction, and agent routes.
-  - `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are read from `.env` via `Settings` ([app/core/config.py](app/core/config.py)). Because `Settings` sets `extra="ignore"` without calling `load_dotenv()`, other LiteLLM provider keys (e.g., `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`) should be set in the shell/container environment.
-  - Currently uses server-level API configuration (no per-user UI/request BYOK yet; see [ROADMAP.md](ROADMAP.md)).
-- **Auto-Selecting Embeddings (`app/services/embedding_service.py`):** Uses local **Ollama `nomic-embed-text` (768d)** when `EMBEDDING_PROVIDER=ollama` or `EMBEDDING_PROVIDER=auto` without `OPENAI_API_KEY`, or **OpenAI `text-embedding-3-small` (1536d)** via `langchain-openai` when `OPENAI_API_KEY` is set.
-- **Startup Embedding Dimension Guard (`app/core/database.py`):** `validate_embedding_dimensions()` runs during FastAPI `lifespan` startup, querying PostgreSQL `pg_attribute` to raise a `RuntimeError` if DB `VECTOR(...)` columns disagree with `settings.EMBEDDING_DIMENSIONS` (e.g., `768` vs `1536`).
+- **LiteLLM Multi-Provider Abstraction + Per-Request BYOK (`app/services/llm_service.py`, `app/core/llm_context.py`, `SettingsModal.tsx`):**
+  - Routes text, JSON (with regex repair + retry), and streaming calls through `litellm.acompletion`, supporting local **Ollama (`ollama/llama3.1:8b`)**, custom OpenAI-compatible endpoints (LM Studio, vLLM), and cloud providers (OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, etc.).
+  - **UI BYOK ("Model & Keys" Drawer):** Users can configure a custom model, API key, and base URL in the browser (`sessionStorage` by default, or opt-in `localStorage`), sent per request via `X-LLM-Model`, `X-LLM-Api-Key`, and `X-LLM-Base-Url` headers with zero global key mutation or database key storage.
+  - **Server-Side `.env` Configuration:** `Settings` ([app/core/config.py](app/core/config.py)) also supports server-wide defaults via `.env` (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `LLM_API_KEY`, `LLM_API_BASE`).
+- **Decoupled Local ONNX Embeddings (`app/services/embedding_service.py`):**
+  - Defaults to **`EMBEDDING_PROVIDER=local`** using CPU-only ONNX **`fastembed`** (`BAAI/bge-base-en-v1.5`, **768 dimensions**), decoupling `pgvector` search from whichever LLM provider or BYOK key you choose in the UI.
+  - Supports opt-in **`ollama`** (`nomic-embed-text`, 768d) and **`openai`** (`text-embedding-3-small`, 1536d via `langchain-openai` optional extra or built-in HTTP client) overrides.
+- **Startup Embedding Dimension Guard (`app/core/database.py`):** `validate_embedding_dimensions()` runs during FastAPI `lifespan` startup, verifying both that `embedding_service.dimensions == settings.EMBEDDING_DIMENSIONS` and that PostgreSQL `VECTOR(...)` columns match `settings.EMBEDDING_DIMENSIONS` (raising `RuntimeError` on mismatch).
 - **Optional JWT / API-Key Auth & Ownership Enforcement (`app/core/security.py`):**
   - When `AUTH_ENABLED=false` (default), local single-user workflows remain zero-config.
-  - When `AUTH_ENABLED=true`, protected routes require a valid HS256 Bearer JWT (`create_access_token` / `decode_access_token`) or static `API_KEY` (via `Bearer` or `X-API-Key`, optional `X-User-Id`), and Vault/Resume routes enforce `user_id` ownership (`403` on cross-user access).
+  - When `AUTH_ENABLED=true`, protected routes require a valid HS256 Bearer JWT (`create_access_token` / `decode_access_token`) or static `API_KEY` (via `Bearer` or `X-API-Key`, optional `X-User-Id`), and Vault/Resume/Expert routes enforce `user_id` ownership (`403` on cross-user access).
 
 ---
 
 ### 8. Modular Next.js 16 Studio & Multi-Layer Testing
 
 **What it is:**
-- **Dark-Mode Developer Studio (`frontend/src/`):** Next.js 16.4 + React 19.3 + Tailwind CSS v4 studio organized into modular components under `WorkspaceShell.tsx` with **URL-synced state (`?tab=...&session_id=...&resume_id=...`)**, browser `popstate` support, non-blocking toasts, live API/DB health badge, and 1-click Vault re-sync.
+- **Dark-Mode Developer Studio (`frontend/src/`):** Next.js 16.4 (standalone production build) + React 19.3 + Tailwind CSS v4 studio organized under `WorkspaceShell.tsx` with **URL-synced state (`?tab=...&session_id=...&resume_id=...`)**, browser `popstate` support, **Model & Keys (BYOK)** drawer, non-blocking toasts, live API/DB health badge, and 1-click Vault re-sync.
 - **Automated Testing Across 3 Layers:**
-  - **Fast Mocked Backend Suite (`tests/`, excluding live E2E):** Uses `tests/conftest.py` (`FakeSession` in-memory SQLAlchemy stand-in) covering diff guardrails, alias matching, refraction retries, coherence selection, 1-page fitting, SSRF prevention, JWT/API-key auth, SSE streaming/disconnects, DB dimension guard, and Vault CRUD (`76` tests, no DB or LLM required).
-  - **Frontend Component Suite (`frontend/src/__tests__/`):** Vitest + React Testing Library + jsdom covering `WorkspaceShell` URL sync, `ImportResumeModal`, `ResumeStudioTab` overflow banner, `JDMatchTab` verification badges/streaming, `AgentsTab`, `ChatTab`, and `VaultTab` (`14` tests across `4` test files).
+  - **Fast Mocked Backend Suite (`tests/`, excluding live E2E):** Uses `tests/conftest.py` (`FakeSession` in-memory SQLAlchemy stand-in) covering diff guardrails, alias matching, refraction retries, coherence selection, 1-page fitting, SSRF prevention, JWT/API-key auth, SSE streaming/disconnects, DB dimension guard, BYOK headers/embeddings, Industry Expert auditing, and Vault CRUD (no DB or LLM required).
+  - **Frontend Component Suite (`frontend/src/__tests__/`):** Vitest + React Testing Library + jsdom across `5` test files covering `WorkspaceShell` URL sync, `ImportResumeModal`, `ResumeStudioTab` overflow banner, `SettingsModal` BYOK & `IndustryExpertPanel`, `JDMatchTab` verification badges/streaming, `AgentsTab`, `ChatTab`, and `VaultTab`.
   - **Live-Stack E2E Verification (`tests/test_e2e_comprehensive.py`, `tests/run_e2e_verification.py`):** Validates real PostgreSQL + `pgvector`, Ollama/LLM inference, REST contracts, and a full candidate journey through PDF export.
 
 ---
@@ -177,35 +182,37 @@ Every subsystem in LoomResume is built around a specific engineering or career-w
 ```mermaid
 flowchart TD
     subgraph UI ["Frontend Studio (Next.js 16 + React 19 + Tailwind CSS v4)"]
-        Shell["WorkspaceShell (URL State Sync + Health + Toasts)"]
+        Shell["WorkspaceShell (URL State Sync + SettingsModal BYOK + Health)"]
         T1["VaultTab + Modals (ImportResumeModal, NodeModal, ProjectModal)"]
         T2["JDMatchTab (ScoreBreakdownCard, RefractionDiffCard, SSE Stream)"]
-        T3["ResumeStudioTab (TemplateSwitcher, OverflowBanner, PDF Export)"]
+        T3["ResumeStudioTab (TemplateSwitcher, OverflowBanner, IndustryExpertPanel, PDF Export)"]
         T4["AgentsTab (GapBlueprintCard, MockInterviewCard, SSE Stream)"]
         T5["ChatTab (Loom AI Assistant, SSE Stream)"]
         Shell --> T1 & T2 & T3 & T4 & T5
     end
 
     subgraph API ["Backend REST & SSE API (FastAPI + Pydantic v2 — /api/v1)"]
-        Sec["security.py (Optional HS256 JWT / API-Key Auth + Ownership)"]
+        Sec["security.py (Optional Auth) + llm_context.py (X-LLM-* BYOK Headers)"]
         R_Health["/health"]
         R_Ingest["/ingest (Sync, Vault CRUD, parse-resume, commit-profile)"]
         R_JD["/jd (analyze, score, matches)"]
         R_Refract["/refraction (single, batch JD, SSE stream, diff)"]
         R_Resume["/resume (generate, template swap, get, PDF)"]
+        R_Expert["/experts (fields, review, SSE stream)"]
         R_Agents["/agents (gap-project, mock-interview + SSE streams)"]
         R_Chat["/chat (+ SSE stream)"]
-        Sec --> R_Ingest & R_JD & R_Refract & R_Resume & R_Agents & R_Chat
+        Sec --> R_Ingest & R_JD & R_Refract & R_Resume & R_Expert & R_Agents & R_Chat
     end
 
     subgraph Services ["Core Services & Guardrails"]
-        S_Embed["EmbeddingService (Ollama 768d / OpenAI 1536d)"]
-        S_LLM["LLMService (LiteLLM Router + JSON Repair)"]
+        S_Embed["EmbeddingService (fastembed 768d default / Ollama 768d / OpenAI 1536d)"]
+        S_LLM["LLMService (LiteLLM Router + Per-Call BYOK + JSON Repair)"]
         S_Parser["ResumeParserService (PDF/DOCX -> ParsedProfileSchema)"]
         S_JD["JDService + aliases.py (60% Cosine + 40% Canonical Aliases)"]
         S_Refract["RefractionService (6 Lenses + Temperature Step-Down + Fallback)"]
         S_Diff["DiffService (100% Metrics, >=80% Tech, Reverse Checks, Truncation)"]
         S_Resume["ResumeService (Coherence Selector, 4 CSS Templates, 1-Page Fit, SSRF Guard, WeasyPrint/pydyf)"]
+        S_Expert["ExpertService (8 YAML Industry Rubrics + Verified Rewrite Suggestions)"]
         S_Agent["AgentService & ChatService + sse.py"]
     end
 
@@ -213,7 +220,7 @@ flowchart TD
         DB[("users • experience_nodes • projects\nskills_profile • refractions\njd_sessions • resume_outputs")]
     end
 
-    UI -->|REST / SSE + Bearer Auth| API
+    UI -->|REST / SSE + Auth + X-LLM-*| API
     R_Health --> DB
     R_Ingest --> S_Parser --> S_LLM
     R_Ingest --> S_Embed --> DB
@@ -227,6 +234,9 @@ flowchart TD
     S_Refract --> S_Embed
     S_Refract --> DB
     R_Resume --> S_Resume --> DB
+    R_Expert --> S_Expert
+    S_Expert --> S_Diff
+    S_Expert --> S_LLM
     R_Agents --> S_Agent --> S_LLM
     R_Chat --> S_Agent
 ```
@@ -235,17 +245,17 @@ flowchart TD
 
 ## 🗄 Data Model
 
-Defined in [`app/db/models.py`](app/db/models.py) and [`alembic/versions/001_initial_schema.py`](alembic/versions/001_initial_schema.py) (baseline matching historical SQL scripts in [`migrations/`](migrations/)):
+Defined in [`app/db/models.py`](app/db/models.py) and Alembic migrations [`001_initial_schema.py`](alembic/versions/001_initial_schema.py) and [`002_resume_meta_and_education.py`](alembic/versions/002_resume_meta_and_education.py) (building on historical SQL scripts in [`migrations/`](migrations/)):
 
 | Table | Purpose | Key Indexes |
 | :--- | :--- | :--- |
-| `users` | Candidate email, JSONB `personal_info` (name, label, phone, location, LinkedIn, GitHub), and `summary` | Unique `email` |
+| `users` | Candidate email, JSONB `personal_info` (name, label, phone, location, LinkedIn, GitHub), JSONB `education`, and `summary` | Unique `email` |
 | `experience_nodes` | Individual career achievement bullets (`company`, `role`, `duration`, `start_date`, `end_date`, `raw_text`, `tags[]`, `embedding`) | HNSW (`vector_cosine_ops`), GIN (`tags`), `(user_id)`, `(user_id, company)` |
 | `projects` | Portfolio/side projects (`name`, `description`, `tags[]`, `embedding`) | HNSW (`vector_cosine_ops`), GIN (`tags`) |
 | `skills_profile` | Categorized candidate skills (`skill_name`, `category`, JSONB `details`) | Foreign key `user_id` |
 | `refractions` | Cached lens-specific rewrites (`source_id`, `source_type`, `lens`, `reframed_text`, `embedding`) | Unique `(source_id, lens)`, HNSW (`vector_cosine_ops`), B-Tree `(source_id, lens)` |
 | `jd_sessions` | Analyzed job descriptions (`jd_text`, extracted `keywords[]`, `jd_embedding`) | HNSW (`vector_cosine_ops`), GIN (`keywords`) |
-| `resume_outputs` | Compiled HTML resume snapshots (`experience_node_ids[]`, `project_ids[]`, `final_content`) | Foreign key `user_id` |
+| `resume_outputs` | Compiled HTML resume snapshots (`jd_session_id`, `lens`, `template`, `experience_node_ids[]`, `project_ids[]`, `final_content`) | Foreign keys `user_id`, `jd_session_id` |
 
 ---
 
@@ -253,13 +263,13 @@ Defined in [`app/db/models.py`](app/db/models.py) and [`alembic/versions/001_ini
 
 | Layer | Technologies |
 | :--- | :--- |
-| **Backend API** | Python 3.13+, FastAPI, Uvicorn, Pydantic v2, Pydantic Settings, PyJWT, python-multipart |
+| **Backend API** | Python 3.13+, FastAPI, Uvicorn, Pydantic v2, Pydantic Settings, PyJWT, PyYAML, python-multipart |
 | **Database & Vector Search** | PostgreSQL 16, `pgvector` (HNSW cosine distance `<=>`), SQLAlchemy 2.0, `psycopg2-binary`, Alembic |
-| **LLM & Embeddings** | LiteLLM (Ollama, OpenAI, Anthropic, DeepSeek, Grok, etc.), `httpx` (Ollama `/api/embed`), `langchain-openai` (optional OpenAI embeddings) |
+| **LLM & Embeddings** | LiteLLM (Ollama, OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, vLLM/LM Studio), CPU ONNX `fastembed` (`BAAI/bge-base-en-v1.5`, default 768d), `httpx` (Ollama / OpenAI HTTP), optional `langchain-openai` (`[openai]` extra) |
 | **Parsing & Guardrails** | `pypdf`, `python-docx`, Python stdlib `difflib` (`Differ`, `SequenceMatcher`), regex token & SSRF URL validators |
 | **PDF Compilation** | WeasyPrint (primary HTML/CSS-to-PDF with 1-page overflow detection & SSRF-safe fetcher) + pure-Python `pydyf` fallback |
-| **Frontend Studio** | Next.js 16.4 (App Router, Turbopack), React 19.3, TypeScript 5, Tailwind CSS v4 (`@tailwindcss/turbopack`), Lucide React |
-| **Testing & Tooling** | Pytest, `pytest-asyncio`, `pytest-cov`, Vitest, React Testing Library, jsdom, Ruff, Black, Mypy, ESLint |
+| **Frontend Studio** | Next.js 16.4 (App Router, Turbopack, standalone output), React 19.3, TypeScript 5, Tailwind CSS v4 (`@tailwindcss/turbopack`), Lucide React |
+| **Containers & Testing** | Multi-stage Dockerfiles (`backend` + `frontend` + optional `local-llm` Ollama profile), Pytest, `pytest-asyncio`, `pytest-cov`, Vitest, React Testing Library, jsdom, Ruff, Black, Mypy, ESLint |
 
 ---
 
@@ -273,6 +283,7 @@ LoomResume/
 │   ├── api/v1/
 │   │   ├── agents.py                # /api/v1/agents (gap-project, mock-interview + SSE streams)
 │   │   ├── chats.py                 # /api/v1/chat (+ SSE stream)
+│   │   ├── experts.py               # /api/v1/experts (fields, review + SSE stream)
 │   │   ├── health.py                # /api/v1/health
 │   │   ├── ingest.py                # /api/v1/ingest (JSON sync, Vault CRUD, parse-resume, commit-profile)
 │   │   ├── jd.py                    # /api/v1/jd (analyze, score, matches)
@@ -282,22 +293,25 @@ LoomResume/
 │   │   ├── aliases.py               # Canonical tech alias normalization (TECH_ALIASES)
 │   │   ├── config.py                # Pydantic Settings (.env loading)
 │   │   ├── database.py              # SQLAlchemy engine, pgvector init, startup dimension guard
+│   │   ├── industry_rubrics/        # 8 YAML industry review rubrics (software, finance, healthcare, etc.)
+│   │   ├── llm_context.py           # Per-request BYOK context & X-LLM-* header dependency
 │   │   ├── logging.py               # Stdout + daily rotating file logger (logs/)
 │   │   ├── security.py              # Optional HS256 JWT / static API-key auth + user resolution
 │   │   └── sse.py                   # SSE event formatting & disconnect-aware task cancellation
 │   ├── db/
 │   │   └── models.py                # SQLAlchemy ORM models + custom VECTOR type
 │   ├── schemas/
-│   │   └── schemas.py               # Pydantic request/response contracts (including ParsedProfileSchema)
+│   │   └── schemas.py               # Pydantic request/response contracts (including ParsedProfileSchema & Expert schemas)
 │   ├── scripts/
 │   │   └── ingest.py                # CLI/API profile ingestion into PostgreSQL + embeddings
 │   ├── services/
 │   │   ├── agent_service.py         # Gap-filler project architect & mock interview generator
 │   │   ├── chat_service.py          # Conversational Loom assistant
 │   │   ├── diff_service.py          # 100% metric, >=80% tech, reverse hallucination & truncation guardrails
-│   │   ├── embedding_service.py     # Auto-selecting Ollama (768d) / OpenAI (1536d) embedder
+│   │   ├── embedding_service.py     # Local fastembed ONNX (default 768d) / Ollama (768d) / OpenAI (1536d)
+│   │   ├── expert_service.py        # Two-stage deterministic + LLM industry rubric reviewer
 │   │   ├── jd_service.py            # JD extraction & 60/40 hybrid match scoring with aliases
-│   │   ├── llm_service.py           # Unified LiteLLM text, JSON (with repair) & stream generator
+│   │   ├── llm_service.py           # Unified LiteLLM router with per-request BYOK & JSON repair
 │   │   ├── refraction_service.py    # 6-lens rewriter, structured retry loop & non-persisting fallback
 │   │   ├── resume_parser_service.py # PDF/DOCX validator, text extractor & LLM draft structurer
 │   │   ├── resume_service.py        # Coherence selector, 4 CSS templates, 1-page auto-fit & SSRF-safe PDF
@@ -310,24 +324,29 @@ LoomResume/
 │   │   │   ├── layout.tsx           # Root layout & Geist fonts
 │   │   │   └── globals.css          # Tailwind CSS v4 entry
 │   │   ├── components/
+│   │   │   ├── SettingsModal.tsx    # Model & Keys (BYOK) slide-over drawer
 │   │   │   ├── WorkspaceShell.tsx   # Main navigation, URL state sync, health badge & toasts
 │   │   │   ├── agents/              # AgentsTab, GapBlueprintCard, MockInterviewCard
 │   │   │   ├── chat/                # ChatTab (SSE streaming)
 │   │   │   ├── jd/                  # JDMatchTab, ScoreBreakdownCard, RefractionDiffCard
-│   │   │   ├── resume/              # ResumeStudioTab, TemplateSwitcher, OverflowBanner
+│   │   │   ├── resume/              # ResumeStudioTab, TemplateSwitcher, OverflowBanner, IndustryExpertPanel
 │   │   │   └── vault/               # VaultTab, ImportResumeModal, NodeModal, ProjectModal
 │   │   ├── lib/
-│   │   │   ├── api.ts               # Typed API client, SSE consumers & auth headers
+│   │   │   ├── api.ts               # Typed API client, SSE consumers, Auth & X-LLM-* headers
+│   │   │   ├── llmSettings.ts       # Browser BYOK storage helpers (sessionStorage / localStorage)
 │   │   │   └── types.ts             # Shared TypeScript domain interfaces
-│   │   └── __tests__/               # Vitest + RTL component & page tests (4 files)
-│   ├── next.config.ts               # Next.js 16 + Turbopack Tailwind config
+│   │   └── __tests__/               # Vitest + RTL component & page tests (5 files)
+│   ├── Dockerfile                   # Multi-stage Node 20 Alpine standalone Next.js image
+│   ├── .dockerignore
+│   ├── next.config.ts               # Next.js 16 standalone + Turbopack Tailwind config
 │   ├── vitest.config.mts            # Vitest jsdom & V8 coverage config
 │   ├── vitest.setup.ts
 │   └── package.json
 ├── alembic/
 │   ├── env.py
 │   └── versions/
-│       └── 001_initial_schema.py    # Squashed baseline schema migration (pgvector, tables, HNSW & GIN)
+│       ├── 001_initial_schema.py           # Squashed baseline schema migration (pgvector, tables, HNSW & GIN)
+│       └── 002_resume_meta_and_education.py # Adds users.education and resume_outputs jd_session_id/lens/template
 ├── migrations/                      # Historical SQL migrations (001 through 010)
 ├── data/
 │   └── master_profile.json          # Canonical source-of-truth career profile
@@ -338,6 +357,7 @@ LoomResume/
 │   ├── test_database.py             # Startup embedding dimension mismatch guard tests
 │   ├── test_diff_service.py         # Anti-hallucination & reverse-check guardrail unit tests
 │   ├── test_e2e_comprehensive.py    # Live-stack Pytest E2E suite (PostgreSQL + Ollama)
+│   ├── test_expert_and_byok.py      # Industry Expert reviewer, BYOK context & embedding tests
 │   ├── test_jd_service.py           # Canonical tech alias & hybrid scoring unit tests
 │   ├── test_refraction_service.py   # Retry feedback, temp step-down & fallback unit tests
 │   ├── test_resume_service.py       # Coherence selector, 1-page auto-fit & PDF unit tests
@@ -345,8 +365,9 @@ LoomResume/
 │   ├── test_security.py             # SSRF prevention & JWT/API-key auth tests
 │   ├── test_sse.py                  # SSE lifecycle & client disconnect cancellation tests
 │   └── test_vault_endpoints.py      # Vault CRUD, cache invalidation & resume importer tests
-├── docker-compose.yml               # pgvector/pgvector:pg16 + FastAPI container stack
-├── Dockerfile                       # Python 3.13 + WeasyPrint system deps image (runs alembic upgrade head)
+├── docker-compose.yml               # pgvector/pgvector:pg16 + FastAPI + Next.js (+ local-llm Ollama profile)
+├── Dockerfile                       # Multi-stage Python 3.13 + WeasyPrint + Alembic runtime image
+├── .dockerignore
 ├── pyproject.toml                   # Python dependencies & tool configs (black, ruff, mypy, pytest)
 ├── alembic.ini                      # Alembic config
 ├── .env.example                     # Environment variable template
@@ -358,36 +379,126 @@ LoomResume/
 
 ## ⚡ Quick Start
 
-### Prerequisites
-- **Python >= 3.13**
-- **Node.js >= 20** and **npm**
-- **Docker & Docker Compose** (for PostgreSQL 16 + `pgvector`)
-- **Ollama** (recommended for free local inference & embeddings) with:
-  ```bash
-  ollama pull llama3.1:8b
-  ollama pull nomic-embed-text
-  ```
-  *(Or configure `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` in `.env`.)*
+Choose either **Full Docker Stack** (fastest way to run everything) or **Local Development** (best for editing backend/frontend code).
 
-### 1. Clone & Configure Environment
+In both modes, vector embeddings default to **local CPU-only ONNX (`fastembed`, `BAAI/bge-base-en-v1.5`, 768d)**—meaning `pgvector` semantic search works out of the box regardless of whether you run **Ollama locally** or bring **your own cloud API keys**.
+
+### Prerequisites
+- **Docker & Docker Compose** (required for PostgreSQL 16 + `pgvector`, or full-stack containers)
+- **For Local Development (without Docker app containers):**
+  - **Python >= 3.13**
+  - **Node.js >= 20** and **npm**
+  - *(Optional for local PDF rendering)* Native **WeasyPrint** system libraries (Pango / Cairo / HarfBuzz). The Docker image includes these automatically; if missing locally, LoomResume falls back to pure-Python `pydyf` PDF output (with `page_count` inspection disabled).
+- **AI Inference (choose one):**
+  - **Local AI (Free / Private):** [Ollama](https://ollama.com/) (bundled via `--profile local-llm` in Docker, or installed locally), LM Studio, or vLLM.
+  - **Your Own API Keys:** OpenAI, Anthropic, Google Gemini, DeepSeek, or OpenRouter (configured in the UI **Model & Keys** drawer or `.env`).
+
+---
+
+### Option 1: Full Docker Stack (Recommended)
+
+#### 1A. Clone & Create `.env`
 ```bash
 git clone https://github.com/sarathithikkatt/LoomResume.git
 cd LoomResume
 
-# Copy environment template and edit credentials/models if needed
+# Linux / macOS / Git Bash:
 cp .env.example .env
+
+# Windows PowerShell:
+# Copy-Item .env.example .env
 ```
 
-### 2. Start PostgreSQL (`pgvector`) & Apply Schema Migrations
+#### 1B. Start Containers (Pick Local Ollama OR Your Own API Keys)
+
+- **Path A — Local AI with Bundled Ollama Container (Free, Zero API Keys):**
+  Starts `db`, `backend` (auto-runs `alembic upgrade head`), `frontend`, `ollama`, and `ollama-init` (automatically pulls `OLLAMA_LLM_MODEL`, defaulting to `llama3.1:8b`):
+  ```bash
+  docker compose --profile local-llm up -d --build
+  ```
+
+- **Path B — Your Own Cloud API Keys (or Host-Installed Ollama):**
+  Starts `db`, `backend`, and `frontend` **without** downloading the Ollama container:
+  ```bash
+  docker compose up -d --build
+  ```
+  - **In the UI (BYOK):** Open [http://localhost:3000](http://localhost:3000), click **Model & Keys** in the header, select **Cloud API**, choose your provider/model, and paste your API key (stored in `sessionStorage` by default, or opt-in `localStorage`).
+  - **Or server-side in `.env`:** Set `LLM_DEFAULT_PROVIDER`, `LLM_DEFAULT_MODEL`, and the matching key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, or `LLM_API_KEY` + `LLM_API_BASE`) before running `docker compose up -d --build`.
+  - **Using Ollama already running on your host machine?** Set `DOCKER_OLLAMA_API_BASE=http://host.docker.internal:11434` in `.env` (on Linux, add `extra_hosts: ["host.docker.internal:host-gateway"]` under `backend` in `docker-compose.yml`).
+
+#### 1C. Populate Your Vault & Open the App
+- **Option 1 (UI):** Open [http://localhost:3000](http://localhost:3000) and upload a PDF/DOCX in **Experience Vault → Import Resume**.
+- **Option 2 (CLI):** Edit `data/master_profile.json` (or test with the sample profile) and run:
+  ```bash
+  docker compose exec backend python -m app.scripts.ingest
+  ```
+- Frontend Studio: [http://localhost:3000](http://localhost:3000)
+- Backend Swagger / Health: [http://localhost:8000/docs](http://localhost:8000/docs) • [http://localhost:8000/api/v1/health/](http://localhost:8000/api/v1/health/)
+
+---
+
+### Option 2: Local Development (Python `.venv` + Next.js Dev Server)
+
+#### 1. Clone & Create `.env`
 ```bash
-# Start PostgreSQL 16 with pgvector
-docker compose up -d db
+git clone https://github.com/sarathithikkatt/LoomResume.git
+cd LoomResume
 
-# Apply the squashed Alembic schema migration (enables pgvector, tables, HNSW & GIN indexes)
-alembic upgrade head
+# Linux / macOS / Git Bash:
+cp .env.example .env
+
+# Windows PowerShell:
+# Copy-Item .env.example .env
 ```
 
-### 3. Install Python Dependencies & Ingest Your Career Profile
+#### 2. Configure AI & Embeddings (Before Migrating the Database)
+
+- **Path A — Local AI with Ollama (or LM Studio / vLLM):**
+  1. Install and start [Ollama](https://ollama.com/) (`http://localhost:11434`), then pull a chat model:
+     ```bash
+     ollama pull llama3.1:8b
+     ```
+  2. Keep `.env` defaults (`LLM_DEFAULT_MODEL=ollama/llama3.1:8b`, `EMBEDDING_PROVIDER=local`, `EMBEDDING_DIMENSIONS=768`).
+     *(Embeddings run locally on CPU via `fastembed` `BAAI/bge-base-en-v1.5`, so you don't need an Ollama embedding model unless you set `EMBEDDING_PROVIDER=ollama` and pull `nomic-embed-text`.)*
+  3. **Using LM Studio, vLLM, or another OpenAI-compatible server?** Either configure **Self-Hosted** in the UI **Model & Keys** drawer (`Endpoint Base URL`, e.g., `http://localhost:1234/v1`), or set `LLM_DEFAULT_MODEL` and `LLM_API_BASE` in `.env`.
+
+- **Path B — Using Your Own API Keys (OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter):**
+  - **B1 (Recommended): UI BYOK ("Model & Keys" Drawer)**
+    Leave `.env` at its defaults (`EMBEDDING_PROVIDER=local`, `EMBEDDING_DIMENSIONS=768`). Once the app is running, click **Model & Keys** in the top bar, switch to **Cloud API**, choose your provider and model, and paste your API key. Keys are sent per request via `X-LLM-*` headers while embeddings remain local 768d ONNX.
+  - **B2: Server-Side Defaults in `.env`**
+    Set your default model and key in `.env` (used for CLI/Swagger/default requests):
+    ```env
+    # OpenAI example:
+    LLM_DEFAULT_PROVIDER=openai
+    LLM_DEFAULT_MODEL=gpt-4o
+    OPENAI_API_KEY=sk-...
+
+    # Or Anthropic / Gemini / DeepSeek / OpenRouter:
+    # LLM_DEFAULT_PROVIDER=anthropic
+    # LLM_DEFAULT_MODEL=claude-sonnet-4-20250514   # or gemini/gemini-2.5-flash, deepseek/deepseek-chat
+    # ANTHROPIC_API_KEY=sk-ant-...
+
+    # Keep local 768d embeddings (free, zero re-indexing if you switch LLM providers):
+    EMBEDDING_PROVIDER=local
+    EMBEDDING_DIMENSIONS=768
+    ```
+  - **B3 (Optional): OpenAI Cloud Embeddings (`1536` dims)**
+    If you specifically want `text-embedding-3-small` instead of local `fastembed`, set these **before** running `alembic upgrade head`:
+    ```env
+    OPENAI_API_KEY=sk-...
+    EMBEDDING_PROVIDER=openai
+    EMBEDDING_DIMENSIONS=1536
+    ```
+
+> **Switching Embedding Dimensions (`768` ↔ `1536`):** Startup `validate_embedding_dimensions()` rejects mismatches between `EMBEDDING_DIMENSIONS`, the active provider, and PostgreSQL column dimensions. If you switch between `768` (`local`/`ollama`) and `1536` (`openai`) after migrating, reset the DB volume and re-ingest:
+> ```bash
+> docker compose down -v
+> docker compose up -d db
+> alembic upgrade head
+> python -m app.scripts.ingest
+> ```
+
+#### 3. Create Virtual Environment & Install Backend Dependencies
 ```bash
 python -m venv .venv
 
@@ -396,20 +507,35 @@ python -m venv .venv
 # Linux / macOS:
 # source .venv/bin/activate
 
-pip install -e .[dev]
-
-# Edit data/master_profile.json with your own profile (or upload a PDF/DOCX in the UI), then ingest:
-python -m app.scripts.ingest
+pip install -e ".[dev]"
+# Optional: include langchain-openai if using EMBEDDING_PROVIDER=openai
+# pip install -e ".[dev,openai]"
 ```
 
-### 4. Start the Backend API Server
+#### 4. Start PostgreSQL (`pgvector`) & Apply Schema Migrations
+```bash
+# Start PostgreSQL 16 with pgvector
+docker compose up -d db
+
+# Apply Alembic migrations (enables pgvector, tables, HNSW & GIN indexes, education & resume metadata)
+alembic upgrade head
+```
+
+#### 5. Populate Your Experience Vault (CLI or UI)
+- **CLI:** Edit `data/master_profile.json` (or keep the sample profile) and ingest:
+  ```bash
+  python -m app.scripts.ingest
+  ```
+- **UI:** Skip the CLI step and upload a PDF/DOCX in **Experience Vault → Import Resume** once running.
+
+#### 6. Start the Backend API Server
 ```bash
 python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 - Swagger / OpenAPI Docs: [http://localhost:8000/docs](http://localhost:8000/docs)
 - Health Check: [http://localhost:8000/api/v1/health/](http://localhost:8000/api/v1/health/)
 
-### 5. Launch the Next.js Frontend Studio
+#### 7. Launch the Next.js Frontend Studio
 In a second terminal:
 ```bash
 cd frontend
@@ -418,43 +544,43 @@ npm run dev
 ```
 Open [http://localhost:3000](http://localhost:3000).
 
-### Alternative: Full Docker Compose Backend
-To run both PostgreSQL and FastAPI inside Docker (`Dockerfile` runs `alembic upgrade head` automatically on startup; if connecting to Ollama on your host machine, point `OLLAMA_API_BASE` to `http://host.docker.internal:11434`):
-```bash
-docker compose up -d --build
+*(Optional)* Create `frontend/.env.local` if pointing to a custom backend URL or enabling `AUTH_ENABLED=true`:
+```env
+NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
+# NEXT_PUBLIC_API_TOKEN=<jwt-or-static-api-key>
 ```
 
 ---
 
 ## ⚙️ Configuration
 
-Environment variables are loaded from `.env` via `app/core/config.py` (see `.env.example`):
+Environment variables are loaded from `.env` via `app/core/config.py` (see [.env.example](.env.example)):
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `DATABASE_URL` | `postgresql://postgres:password@localhost:5432/loom_resume` | Full PostgreSQL connection string (overrides individual `POSTGRES_*` fields if set) |
 | `LOG_LEVEL` | `INFO` | Logging verbosity (`logs/loom_resume_YYYY-MM-DD.log` + stdout) |
 | `LLM_DEFAULT_PROVIDER` | `ollama` | Default LLM provider label |
-| `LLM_DEFAULT_MODEL` | `ollama/llama3.1:8b` | Any LiteLLM model string (e.g., `ollama/llama3.1:8b`, `gpt-4o`, `claude-sonnet-4-20250514`) |
-| `OLLAMA_API_BASE` | `http://localhost:11434` | Ollama server base URL for both LLM and embeddings |
-| `OPENAI_API_KEY` | `None` | Optional OpenAI API key for GPT models and `text-embedding-3-small` |
-| `ANTHROPIC_API_KEY` | `None` | Optional Anthropic API key for Claude models |
-| `EMBEDDING_PROVIDER` | `auto` | `"auto"` (uses Ollama unless `OPENAI_API_KEY` is set), `"ollama"`, or `"openai"` |
-| `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text` | Ollama embedding model name |
-| `EMBEDDING_DIMENSIONS` | `768` | Vector column size (`768` for `nomic-embed-text`; set to `1536` before running `alembic upgrade head` if using OpenAI embeddings) |
+| `LLM_DEFAULT_MODEL` | `ollama/llama3.1:8b` | Default LiteLLM model string (`ollama/llama3.1:8b`, `gpt-4o`, `claude-sonnet-4-20250514`, `gemini/gemini-2.5-flash`, `deepseek/deepseek-chat`, etc.) |
+| `OLLAMA_API_BASE` | `http://localhost:11434` | Ollama server URL (`DOCKER_OLLAMA_API_BASE` overrides this inside Docker Compose; defaults to `http://ollama:11434`) |
+| `OLLAMA_LLM_MODEL` | `llama3.1:8b` | Model pulled automatically by Docker Compose `ollama-init` when running `--profile local-llm` |
+| `LLM_API_BASE` / `LLM_API_KEY` | `None` | Optional fallback base URL & API key for OpenAI-compatible servers (vLLM, LM Studio, LiteLLM proxies) |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` / `DEEPSEEK_API_KEY` / `OPENROUTER_API_KEY` | `None` | Optional server-side cloud LLM keys read from `.env` (can be overridden per request in the UI **Model & Keys** drawer) |
+| `EMBEDDING_PROVIDER` | `local` | `"local"` (CPU ONNX `fastembed`, default), `"ollama"`, `"openai"`, or `"auto"` |
+| `LOCAL_EMBEDDING_MODEL` | `BAAI/bge-base-en-v1.5` | `fastembed` ONNX embedding model (`768` dims; optional `LOCAL_EMBEDDING_CACHE_DIR` cache path) |
+| `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text` | Ollama embedding model (`768` dims when `EMBEDDING_PROVIDER=ollama`) |
+| `EMBEDDING_DIMENSIONS` | `768` | Vector column size (`768` for `fastembed`/`nomic-embed-text`; set to `1536` **before** `alembic upgrade head` if using `EMBEDDING_PROVIDER=openai`) |
 | `AUTH_ENABLED` | `false` | Optional Bearer JWT / API-key auth enforcement (`true` for hosted deployments) |
 | `JWT_SECRET_KEY` | `loom-resume-dev-secret-change-in-production` | HS256 signing secret when `AUTH_ENABLED=true` |
 | `API_KEY` | `None` | Optional static API key accepted via Bearer or `X-API-Key` header |
-| `NEXT_PUBLIC_API_URL` | `http://localhost:8000/api/v1` | Frontend API base URL override in `frontend/` |
+| `NEXT_PUBLIC_API_URL` | `http://localhost:8000/api/v1` | Frontend API base URL override in `frontend/.env.local` (or Docker build arg/env) |
 | `NEXT_PUBLIC_API_TOKEN` | `undefined` | Optional fallback Bearer token used by `frontend/src/lib/api.ts` when `localStorage.loom_auth_token` is unset |
-
-> **Provider Key Note:** `Settings` sets `extra="ignore"` and does not invoke `load_dotenv()`. If using other LiteLLM providers (such as `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, or `XAI_API_KEY`), pass them in your shell or container environment rather than only inside `.env`. Likewise, if you set `OPENAI_API_KEY` strictly for LLM chat/refraction on an existing 768-dim database, explicitly set `EMBEDDING_PROVIDER=ollama` so embeddings stay at 768 dimensions.
 
 ---
 
 ## 📡 API Reference
 
-All routes are served under `/api/v1` (except the root status probe `/`). When `AUTH_ENABLED=true`, routes (other than `/health/`) require `Authorization: Bearer <jwt-or-api-key>` or `X-API-Key`.
+All routes are served under `/api/v1` (except the root status probe `/`). When `AUTH_ENABLED=true`, routes (other than `/health/`) require `Authorization: Bearer <jwt-or-api-key>` or `X-API-Key`. All LLM-powered endpoints (`/ingest/parse-resume`, `/jd/analyze`, `/refraction/*`, `/experts/review*`, `/agents/*`, `/chat/*`) also accept optional per-request BYOK headers (`X-LLM-Model`, `X-LLM-Api-Key`, `X-LLM-Base-Url`).
 
 ### Health & Ingestion / Experience Vault CRUD
 | Method | Endpoint | Description |
@@ -499,6 +625,13 @@ All routes are served under `/api/v1` (except the root status probe `/`). When `
 | `GET` | `/api/v1/resume/{resume_id}/pdf` | Render and stream SSRF-validated resume PDF (WeasyPrint with `pydyf` fallback) |
 | `POST` | `/api/v1/resume/render-pdf` | Convert arbitrary SSRF-validated HTML string directly to PDF binary |
 
+### Industry Expert Review
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/experts/fields` | List all 8 supported industry rubrics and structural standards |
+| `POST` | `/api/v1/experts/review` | Run 2-stage deterministic + LLM industry expert audit with DiffService-verified rewrites |
+| `POST` | `/api/v1/experts/review/stream` | Stream Stage 1 deterministic checks and Stage 2 LLM expert audit via SSE |
+
 ### Career Agents & Chat
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
@@ -513,11 +646,11 @@ All routes are served under `/api/v1` (except the root status probe `/`). When `
 
 ## 💻 Frontend Studio
 
-The Next.js studio at [http://localhost:3000](http://localhost:3000) surfaces the full workflow across **5 URL-synced tabs** (`?tab=vault|jd|resume|gap|chat&session_id=...&resume_id=...`):
+The Next.js studio at [http://localhost:3000](http://localhost:3000) surfaces the full workflow across **5 URL-synced tabs** (`?tab=vault|jd|resume|gap|chat&session_id=...&resume_id=...`) plus a global **Model & Keys (BYOK)** slide-over drawer:
 
 1. **Experience Vault:** Inspect and edit your Master Profile Summary, upload a PDF/DOCX resume via **Import Resume** to review and edit extracted bullets before committing, add/edit/delete Experience Nodes and Key Projects, manage categorized Skills, and trigger **Re-sync Vault** from `master_profile.json`.
 2. **JD Match & Refract:** Paste any target Job Description (or load the built-in Sample Senior Platform JD), view Overall / Semantic / ATS Keyword Match scores and alias-normalized Present vs. Missing Keyword badges, choose one of the 6 Refraction Lenses, and refract top matched nodes individually or via **Stream Batch Refract All** with live status, `Verified` / `Fallback to Raw Text` badges, and Metrics/Tech preservation indicators.
-3. **Resume Studio:** Preview the tailored resume HTML, hot-swap between **Modern Clean**, **Classic Ivy**, **Tech Minimalist**, and **Executive Accent**, inspect `page_count` and the `OverflowBanner` with 1-click **Auto-Fit to 1 Page**, and download the compiled PDF.
+3. **Resume Studio:** Preview the tailored resume HTML, hot-swap between **Modern Clean**, **Classic Ivy**, **Tech Minimalist**, and **Executive Accent**, inspect `page_count` and the `OverflowBanner` with 1-click **Auto-Fit to 1 Page**, run the **Industry Expert** audit (`IndustryExpertPanel`) across 8 domain rubrics with 1-click verified rewrite application, and download the compiled PDF.
 4. **Gap Projects & Mock:** Stream a tailored Gap-Filler Project Blueprint (system summary, phased milestones, and draft resume bullets) and 4 Bar-Raiser Mock Interview Questions for the active JD session.
 5. **Loom AI Assistant:** Stream responses directly from Loom to brainstorm narrative tweaks, trade-offs, or interview talking points.
 
