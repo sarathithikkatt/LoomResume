@@ -114,6 +114,9 @@ def get_resume(
     return ResumeDetailResponse(
         resume_id=str(record.id),
         user_id=str(record.user_id),
+        jd_session_id=str(record.jd_session_id) if record.jd_session_id else None,
+        lens=record.lens,
+        template=record.template or "modern",
         final_content=html,
         page_count=page_count,
         is_overflowing=bool(page_count is not None and page_count > 1),

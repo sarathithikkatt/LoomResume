@@ -1,0 +1,80 @@
+id: software_engineering
+name: Software / Systems Engineering
+short_name: Software Eng
+version: "1.0"
+description: Impact-first systems and software engineering resumes focused on architecture, reliability, and measurable scale.
+preferred_templates:
+  - modern
+  - minimal
+recommended_template: modern
+page_rules:
+  default_max_pages: 1
+  seniority_page_overrides:
+    junior: 1
+    mid: 1
+    senior: 1
+    staff: 2
+    executive: 2
+required_sections:
+  - experience
+  - skills
+recommended_sections:
+  - summary
+  - projects
+  - education
+required_links:
+  - github_or_portfolio
+require_gpa_or_stats: false
+min_metric_density: 0.50
+max_cliche_ratio: 0.25
+preferred_metric_patterns: []
+domain_keywords:
+  - architecture
+  - latency
+  - throughput
+  - scalability
+  - microservices
+  - distributed
+  - api
+  - ci/cd
+  - reliability
+  - observability
+cliche_phrases:
+  - responsible for
+  - helped with
+  - worked on
+  - assisted in
+  - duties included
+  - tasked with
+  - team player
+  - hard worker
+  - synergy
+standards:
+  - Impact-first bullets (Action + Tech + Metric)
+  - GitHub or portfolio link included in contact header
+  - Concise grouped technical skills
+  - Strict 1-page length for <10 years of experience
+auto_detect_signals:
+  - software
+  - backend
+  - frontend
+  - fullstack
+  - full-stack
+  - platform
+  - systems
+  - kubernetes
+  - k8s
+  - docker
+  - microservices
+  - golang
+  - python
+  - typescript
+  - react
+  - devops
+  - sre
+  - cloud
+llm_rubric_guidance: |
+  Audit as a Principal Software Engineer & Engineering Hiring Bar-Raiser.
+  Enforce Action + Technology + Quantified Impact (latency, throughput, uptime, cost, or delivery speed).
+  Flag vague responsibilities without technical depth or measurable production outcomes.
+  Verify appropriate technical scope for the requested seniority level.

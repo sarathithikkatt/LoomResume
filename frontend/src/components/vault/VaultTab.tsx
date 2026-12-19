@@ -3,10 +3,17 @@
 import { useState } from "react";
 import { FileUp, Pencil, Plus, Trash2, X } from "lucide-react";
 import { api } from "@/lib/api";
-import type { VaultData, VaultNode, VaultProject } from "@/lib/types";
+import type { EducationEntry, VaultData, VaultNode, VaultProject } from "@/lib/types";
 import { ImportResumeModal } from "./ImportResumeModal";
 import { NodeFormValues, NodeModal } from "./NodeModal";
 import { ProjectFormValues, ProjectModal } from "./ProjectModal";
+
+function normalizeEducationList(
+  edu: EducationEntry | EducationEntry[] | null | undefined
+): EducationEntry[] {
+  if (!edu) return [];
+  return Array.isArray(edu) ? edu : [edu];
+}
 
 interface VaultTabProps {
   vault: VaultData | null;
@@ -18,6 +25,12 @@ interface VaultTabProps {
 export function VaultTab({ vault, loading, onRefresh, onToast }: VaultTabProps) {
   const [isEditingSummary, setIsEditingSummary] = useState(false);
   const [summaryInput, setSummaryInput] = useState("");
+  const [isEditingEducation, setIsEditingEducation] = useState(false);
+  const [eduDegree, setEduDegree] = useState("");
+  const [eduInstitution, setEduInstitution] = useState("");
+  const [eduDuration, setEduDuration] = useState("");
+  const [eduStats, setEduStats] = useState("");
+  const [eduAwards, setEduAwards] = useState("");
 
   const [isNodeModalOpen, setIsNodeModalOpen] = useState(false);
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
@@ -50,6 +63,50 @@ export function VaultTab({ vault, loading, onRefresh, onToast }: VaultTabProps) 
       setIsEditingSummary(false);
     } catch (err: unknown) {
       onToast("Failed to update summary: " + (err instanceof Error ? err.message : String(err)));
+    }
+  }
+
+  function handleOpenEditEducation() {
+    const first = normalizeEducationList(vault?.user?.education)[0] || {};
+    setEduDegree(first.degree || "");
+    setEduInstitution(first.institution || "");
+    setEduDuration(first.duration || "");
+    setEduStats(first.stats || "");
+    setEduAwards((first.awards || []).join("\n"));
+    setIsEditingEducation(true);
+  }
+
+  async function handleSaveEducation() {
+    const existingList = normalizeEducationList(vault?.user?.education);
+    const updatedPrimary: EducationEntry = {
+      degree: eduDegree.trim(),
+      institution: eduInstitution.trim(),
+      duration: eduDuration.trim(),
+      stats: eduStats.trim(),
+      awards: eduAwards
+        .split("\n")
+        .map((a) => a.trim())
+        .filter(Boolean),
+    };
+    const isEmpty =
+      !updatedPrimary.degree &&
+      !updatedPrimary.institution &&
+      !updatedPrimary.stats &&
+      (updatedPrimary.awards?.length || 0) === 0;
+    const payload =
+      existingList.length > 1
+        ? isEmpty
+          ? existingList.slice(1)
+          : [updatedPrimary, ...existingList.slice(1)]
+        : isEmpty
+          ? null
+          : updatedPrimary;
+    try {
+      await api.updateProfile({ education: payload });
+      await onRefresh();
+      setIsEditingEducation(false);
+    } catch (err: unknown) {
+      onToast("Failed to update education: " + (err instanceof Error ? err.message : String(err)));
     }
   }
 
@@ -444,6 +501,109 @@ export function VaultTab({ vault, loading, onRefresh, onToast }: VaultTabProps) 
                 </span>
               ))}
             </div>
+          </div>
+
+          {/* Education Card */}
+          <div className="p-5 rounded-xl bg-neutral-900 border border-neutral-800 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="text-xs font-semibold text-neutral-400 uppercase tracking-wider">
+                Education &amp; Credentials
+              </div>
+              {!isEditingEducation && (
+                <button
+                  onClick={handleOpenEditEducation}
+                  className="flex items-center gap-1 text-xs text-neutral-400 hover:text-white transition"
+                >
+                  <Pencil className="h-3 w-3" />
+                  {normalizeEducationList(vault?.user?.education).length > 0 ? "Edit" : "Add Education"}
+                </button>
+              )}
+            </div>
+            {isEditingEducation ? (
+              <div className="space-y-3 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    value={eduDegree}
+                    onChange={(e) => setEduDegree(e.target.value)}
+                    placeholder="Degree (e.g. B.Tech, Computer Science)"
+                    className="rounded-lg bg-neutral-950 border border-neutral-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  />
+                  <input
+                    type="text"
+                    value={eduInstitution}
+                    onChange={(e) => setEduInstitution(e.target.value)}
+                    placeholder="Institution (e.g. Stanford University)"
+                    className="rounded-lg bg-neutral-950 border border-neutral-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  />
+                  <input
+                    type="text"
+                    value={eduDuration}
+                    onChange={(e) => setEduDuration(e.target.value)}
+                    placeholder="Duration / Graduation (e.g. 2018 – 2022)"
+                    className="rounded-lg bg-neutral-950 border border-neutral-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  />
+                  <input
+                    type="text"
+                    value={eduStats}
+                    onChange={(e) => setEduStats(e.target.value)}
+                    placeholder="GPA / Honors (e.g. CGPA: 3.9 / 4.0)"
+                    className="rounded-lg bg-neutral-950 border border-neutral-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <textarea
+                  rows={2}
+                  value={eduAwards}
+                  onChange={(e) => setEduAwards(e.target.value)}
+                  placeholder="Awards / Publications (one per line)"
+                  className="w-full rounded-lg bg-neutral-950 border border-neutral-700 p-3 text-xs text-neutral-200 focus:outline-none focus:border-indigo-500"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    onClick={() => setIsEditingEducation(false)}
+                    className="px-3 py-1 rounded text-xs text-neutral-400 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={handleSaveEducation}
+                    className="px-3 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium"
+                  >
+                    Save Education
+                  </button>
+                </div>
+              </div>
+            ) : normalizeEducationList(vault?.user?.education).length > 0 ? (
+              <div className="space-y-3">
+                {normalizeEducationList(vault?.user?.education).map((edu, idx) => (
+                  <div key={idx} className="space-y-1">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                      <span className="font-semibold text-white">
+                        {edu.degree}
+                        {edu.institution && (
+                          <span className="font-normal text-neutral-400"> &mdash; {edu.institution}</span>
+                        )}
+                      </span>
+                      {edu.duration && (
+                        <span className="text-xs text-neutral-500 font-mono">{edu.duration}</span>
+                      )}
+                    </div>
+                    {edu.stats && <p className="text-xs text-indigo-300">{edu.stats}</p>}
+                    {edu.awards && edu.awards.length > 0 && (
+                      <ul className="list-disc list-inside text-xs text-neutral-400 space-y-0.5">
+                        {edu.awards.map((award, aIdx) => (
+                          <li key={aIdx}>{award}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-neutral-500">
+                No education recorded yet. Add your degree and academic credentials for Finance, Clinical, or Academic audits.
+              </p>
+            )}
           </div>
         </>
       )}

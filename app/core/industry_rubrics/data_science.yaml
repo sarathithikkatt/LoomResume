@@ -1,0 +1,71 @@
+id: data_science
+name: Data Science & Machine Learning
+short_name: Data / ML
+version: "1.0"
+description: Technical ML/Data Science evaluations balancing modeling rigor, dataset scale, inference latency, and production business impact.
+preferred_templates:
+  - minimal
+  - modern
+recommended_template: minimal
+page_rules:
+  default_max_pages: 1
+  seniority_page_overrides:
+    junior: 1
+    mid: 1
+    senior: 1
+    staff: 2
+    executive: 2
+required_sections:
+  - experience
+  - skills
+recommended_sections:
+  - projects
+  - education
+required_links:
+  - github_or_portfolio
+require_gpa_or_stats: false
+min_metric_density: 0.50
+preferred_metric_patterns: []
+domain_keywords:
+  - model
+  - auc
+  - f1
+  - latency
+  - training
+  - inference
+  - dataset
+  - pipeline
+  - experiment
+  - evaluation
+cliche_phrases:
+  - responsible for
+  - helped with
+  - worked on
+  - built a model
+  - duties included
+  - analyzed data
+standards:
+  - Clear distinction between production deployment impact and offline research
+  - Model evaluation and operational metrics (AUC, F1, latency, compute cost)
+  - Dataset scale and end-to-end ML pipeline ownership
+  - Relevant publications or open-source ML contributions where applicable
+auto_detect_signals:
+  - data science
+  - data scientist
+  - machine learning
+  - ml engineer
+  - deep learning
+  - pytorch
+  - tensorflow
+  - llm
+  - nlp
+  - computer vision
+  - auc
+  - feature engineering
+  - statistical
+  - predictive modeling
+  - mlops
+llm_rubric_guidance: |
+  Audit as a Staff ML Engineer / Head of Data Science.
+  Check whether modeling work connects technical rigor (metrics like AUC/precision/latency/cost,
+  dataset scale, evaluation baselines) to real production or decision-making impact.

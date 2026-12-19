@@ -2,9 +2,13 @@
  * API client and SSE stream consumers for the LoomResume FastAPI backend.
  */
 
+import { getLLMHeaders } from "./llmSettings";
 import type {
   CommitProfileResponse,
+  EducationEntry,
+  ExpertReview,
   GapProject,
+  IndustryField,
   JDAnalysis,
   JDScore,
   MockInterview,
@@ -18,6 +22,7 @@ import type {
   VaultSkill,
 } from "./types";
 
+export * from "./llmSettings";
 export * from "./types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
@@ -53,6 +58,7 @@ export async function consumeSSEStream(
       "Content-Type": "application/json",
       Accept: "text/event-stream",
       ...getAuthHeaders(),
+      ...getLLMHeaders(),
     },
     body: JSON.stringify(payload),
     signal,
@@ -128,7 +134,7 @@ export const api = {
     formData.append("file", file);
     const res = await fetch(`${API_BASE}/ingest/parse-resume`, {
       method: "POST",
-      headers: { ...getAuthHeaders() },
+      headers: { ...getAuthHeaders(), ...getLLMHeaders() },
       body: formData,
     });
     if (!res.ok) {
@@ -152,7 +158,7 @@ export const api = {
   async analyzeJD(jdText: string, userEmail: string): Promise<JDAnalysis> {
     const res = await fetch(`${API_BASE}/jd/analyze`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      headers: { "Content-Type": "application/json", ...getAuthHeaders(), ...getLLMHeaders() },
       body: JSON.stringify({ jd_text: jdText, user_email: userEmail }),
     });
     if (!res.ok) {
@@ -178,7 +184,7 @@ export const api = {
   async refractNode(nodeId: string, lens: string, userId: string): Promise<RefractionResult> {
     const res = await fetch(`${API_BASE}/refraction/`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      headers: { "Content-Type": "application/json", ...getAuthHeaders(), ...getLLMHeaders() },
       body: JSON.stringify({ experience_node_id: nodeId, lens, user_id: userId }),
     });
     if (!res.ok) throw new Error("Refraction failed");
@@ -341,7 +347,9 @@ export const api = {
     location?: string;
     linkedin?: string;
     github?: string;
+    portfolio?: string;
     summary?: string;
+    education?: EducationEntry | EducationEntry[] | null;
   }): Promise<Record<string, unknown>> {
     const res = await fetch(`${API_BASE}/ingest/profile`, {
       method: "PUT",
@@ -359,7 +367,7 @@ export const api = {
   async architectGapProject(sessionId: string, userId: string): Promise<GapProject> {
     const res = await fetch(`${API_BASE}/agents/gap-project`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      headers: { "Content-Type": "application/json", ...getAuthHeaders(), ...getLLMHeaders() },
       body: JSON.stringify({ jd_session_id: sessionId, user_id: userId }),
     });
     if (!res.ok) throw new Error("Gap project architecting failed");
@@ -369,7 +377,7 @@ export const api = {
   async generateMockInterview(sessionId: string, userId: string): Promise<MockInterview> {
     const res = await fetch(`${API_BASE}/agents/mock-interview`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      headers: { "Content-Type": "application/json", ...getAuthHeaders(), ...getLLMHeaders() },
       body: JSON.stringify({ jd_session_id: sessionId, user_id: userId }),
     });
     if (!res.ok) throw new Error("Mock interview generation failed");
@@ -379,7 +387,7 @@ export const api = {
   async chat(message: string): Promise<{ response: string }> {
     const res = await fetch(`${API_BASE}/chat/`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      headers: { "Content-Type": "application/json", ...getAuthHeaders(), ...getLLMHeaders() },
       body: JSON.stringify({ chat_id: "default-session", message }),
     });
     if (!res.ok) throw new Error("Chat failed");
@@ -434,5 +442,45 @@ export const api = {
       onEvent,
       signal
     );
+  },
+
+  async getExpertFields(): Promise<{ fields: IndustryField[] }> {
+    const res = await fetch(`${API_BASE}/experts/fields`, {
+      headers: { ...getAuthHeaders() },
+    });
+    if (!res.ok) throw new Error("Failed to load industry expert fields");
+    return res.json();
+  },
+
+  async reviewResume(payload: {
+    resume_id: string;
+    industry?: string;
+    seniority_level?: string;
+    jd_session_id?: string;
+    user_id?: string;
+  }): Promise<ExpertReview> {
+    const res = await fetch(`${API_BASE}/experts/review`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...getAuthHeaders(), ...getLLMHeaders() },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await parseErrorDetail(res, "Industry expert audit failed"));
+    }
+    return res.json();
+  },
+
+  streamReviewResume(
+    payload: {
+      resume_id: string;
+      industry?: string;
+      seniority_level?: string;
+      jd_session_id?: string;
+      user_id?: string;
+    },
+    onEvent: (event: SSEEnvelope) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    return consumeSSEStream("/experts/review/stream", payload, onEvent, signal);
   },
 };

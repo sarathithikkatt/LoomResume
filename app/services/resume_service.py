@@ -8,6 +8,7 @@ guards against SSRF in HTML rendering, verifies 1-page fit, and exports ATS HTML
 
 from __future__ import annotations
 
+import html as html_lib
 import io
 import re
 from collections import Counter
@@ -190,14 +191,19 @@ RESUME_CSS_MODERN = """
     text-align: justify;
     color: #374151;
   }
-  .job-block, .project-block {
+  .job-block, .project-block, .edu-block {
     margin-bottom: 8px;
   }
-  .job-header, .project-header {
+  .job-header, .project-header, .edu-header {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
     margin-bottom: 2px;
+  }
+  .edu-details {
+    font-size: 9pt;
+    color: #374151;
+    margin-top: 2px;
   }
   .job-title-company {
     font-size: 10pt;
@@ -309,14 +315,19 @@ RESUME_CSS_CLASSIC = """
     text-align: justify;
     color: #222222;
   }
-  .job-block, .project-block {
+  .job-block, .project-block, .edu-block {
     margin-bottom: 7px;
   }
-  .job-header, .project-header {
+  .job-header, .project-header, .edu-header {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
     margin-bottom: 2px;
+  }
+  .edu-details {
+    font-size: 9pt;
+    color: #222222;
+    margin-top: 2px;
   }
   .job-title-company {
     font-size: 10pt;
@@ -427,14 +438,19 @@ RESUME_CSS_MINIMAL = """
     color: #334155;
     text-align: justify;
   }
-  .job-block, .project-block {
+  .job-block, .project-block, .edu-block {
     margin-bottom: 6px;
   }
-  .job-header, .project-header {
+  .job-header, .project-header, .edu-header {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
     margin-bottom: 1px;
+  }
+  .edu-details {
+    font-size: 8.8pt;
+    color: #334155;
+    margin-top: 1px;
   }
   .job-title-company {
     font-size: 9.5pt;
@@ -549,14 +565,19 @@ RESUME_CSS_EXECUTIVE = """
     color: #334155;
     text-align: justify;
   }
-  .job-block, .project-block {
+  .job-block, .project-block, .edu-block {
     margin-bottom: 8px;
   }
-  .job-header, .project-header {
+  .job-header, .project-header, .edu-header {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
     margin-bottom: 2px;
+  }
+  .edu-details {
+    font-size: 9pt;
+    color: #334155;
+    margin-top: 2px;
   }
   .job-title-company {
     font-size: 10pt;
@@ -624,7 +645,7 @@ TIGHT_FIT_CSS = """
   h2 {
     margin-bottom: 3px;
   }
-  .job-block, .project-block {
+  .job-block, .project-block, .edu-block {
     margin-bottom: 4px;
   }
   ul.bullets li {
@@ -666,6 +687,59 @@ _MONTH_MAP: dict[str, int] = {
     "dec": 12,
     "december": 12,
 }
+
+
+def _safe_href(raw_url: str, allow_mailto: bool = False) -> str | None:
+    """Validate and escape a hyperlink URL, allowing only http(s) (and optional mailto)."""
+    cleaned = raw_url.strip()
+    if not cleaned:
+        return None
+    parsed = urlparse(cleaned)
+    scheme = parsed.scheme.lower()
+    allowed = {"http", "https"} | ({"mailto"} if allow_mailto else set())
+    if scheme not in allowed:
+        return None
+    return html_lib.escape(cleaned, quote=True)
+
+
+def _normalize_education_entries(user: User) -> list[dict[str, Any]]:
+    """Extract normalized education entries from User.education or personal_info fallback."""
+    raw = getattr(user, "education", None)
+    if not isinstance(raw, (dict, list)):
+        pi = getattr(user, "personal_info", None)
+        raw = pi.get("education") if isinstance(pi, dict) else None
+    if isinstance(raw, dict):
+        entries = [raw]
+    elif isinstance(raw, list):
+        entries = [item for item in raw if isinstance(item, dict)]
+    else:
+        return []
+
+    normalized: list[dict[str, Any]] = []
+    for entry in entries:
+        degree = str(entry.get("degree") or "").strip()
+        institution = str(entry.get("institution") or entry.get("school") or "").strip()
+        duration = str(
+            entry.get("duration") or entry.get("year") or entry.get("graduation") or ""
+        ).strip()
+        stats = str(entry.get("stats") or entry.get("gpa") or "").strip()
+        raw_awards = entry.get("awards") or []
+        awards = (
+            [str(a).strip() for a in raw_awards if str(a).strip()]
+            if isinstance(raw_awards, list)
+            else []
+        )
+        if degree or institution or stats or awards:
+            normalized.append(
+                {
+                    "degree": degree,
+                    "institution": institution,
+                    "duration": duration,
+                    "stats": stats,
+                    "awards": awards,
+                }
+            )
+    return normalized
 
 
 def _build_html_document(css: str, body_html: str) -> str:
@@ -1170,6 +1244,9 @@ class ResumeService:
 
         resume_record = ResumeOutput(
             user_id=user.id,
+            jd_session_id=jd_session.id,
+            lens=selected_lens,
+            template=template,
             experience_node_ids=used_node_uuids,
             project_ids=used_project_uuids,
             final_content=html_content,
@@ -1211,50 +1288,66 @@ class ResumeService:
     ) -> str:
         """Render the complete resume HTML document using the specified template."""
         personal_info: dict[str, Any] = dict(user.personal_info or {})
-        name = personal_info.get("name", "Software Engineer")
-        label = personal_info.get("label", "")
+        name = html_lib.escape(str(personal_info.get("name", "Software Engineer")))
+        label = str(personal_info.get("label", "") or "")
         email = str(user.email or "")
-        phone = personal_info.get("phone", "")
-        location = personal_info.get("location", "")
-        linkedin = personal_info.get("linkedin", "")
-        github = personal_info.get("github", "")
+        phone = str(personal_info.get("phone", "") or "")
+        location = str(personal_info.get("location", "") or "")
+        linkedin = str(personal_info.get("linkedin", "") or "")
+        github = str(personal_info.get("github", "") or "")
+        portfolio = str(
+            personal_info.get("portfolio", "") or personal_info.get("website", "") or ""
+        )
 
-        label_html = f'<div class="headline">{label}</div>' if label else ""
+        label_html = (
+            f'<div class="headline">{html_lib.escape(label)}</div>' if label else ""
+        )
 
         items: list[str] = []
         if email:
-            items.append(f'<a href="mailto:{email}">{email}</a>')
+            safe_email = html_lib.escape(email, quote=True)
+            items.append(f'<a href="mailto:{safe_email}">{safe_email}</a>')
         if phone:
-            items.append(str(phone))
+            items.append(html_lib.escape(phone))
         if location:
-            items.append(str(location))
+            items.append(html_lib.escape(location))
         if linkedin:
-            items.append(f'<a href="{linkedin}">LinkedIn</a>')
+            safe_li = _safe_href(linkedin)
+            if safe_li:
+                items.append(f'<a href="{safe_li}">LinkedIn</a>')
         if github:
-            items.append(f'<a href="{github}">GitHub</a>')
+            safe_gh = _safe_href(github)
+            if safe_gh:
+                items.append(f'<a href="{safe_gh}">GitHub</a>')
+        if portfolio:
+            safe_pf = _safe_href(portfolio)
+            if safe_pf:
+                items.append(f'<a href="{safe_pf}">Portfolio</a>')
         contact_items = " &bull; ".join(items)
 
         summary_section = ""
-        summary_text = user.summary or personal_info.get("summary", "")
+        summary_text = str(user.summary or personal_info.get("summary", "") or "")
         if summary_text:
             summary_section = f"""
             <section id="summary">
               <h2>Professional Summary</h2>
-              <p class="summary-text">{summary_text}</p>
+              <p class="summary-text">{html_lib.escape(summary_text)}</p>
             </section>
             """
 
         exp_blocks: list[str] = []
         for exp in grouped_experience:
-            bullets_li = "".join(f"<li>{b}</li>" for b in exp.get("bullets", []))
+            bullets_li = "".join(
+                f"<li>{html_lib.escape(str(b))}</li>" for b in exp.get("bullets", [])
+            )
             block = f"""
             <div class="job-block">
               <div class="job-header">
                 <div class="job-title-company">
-                  <span class="company-name">{exp['company']}</span> &mdash;
-                  <span class="role-title">{exp['role']}</span>
+                  <span class="company-name">{html_lib.escape(str(exp['company']))}</span> &mdash;
+                  <span class="role-title">{html_lib.escape(str(exp['role']))}</span>
                 </div>
-                <div class="job-date">{exp.get('duration', '')}</div>
+                <div class="job-date">{html_lib.escape(str(exp.get('duration', '') or ''))}</div>
               </div>
               <ul class="bullets">
                 {bullets_li}
@@ -1272,14 +1365,18 @@ class ResumeService:
         if projects:
             proj_blocks: list[str] = []
             for p in projects:
-                tags_str = f" | <em>{', '.join(p.tags)}</em>" if p.tags else ""
+                tags_str = (
+                    f" | <em>{html_lib.escape(', '.join(str(t) for t in p.tags))}</em>"
+                    if p.tags
+                    else ""
+                )
                 proj_blocks.append(f"""
                 <div class="project-block">
                   <div class="project-header">
-                    <span class="company-name">{p.name}</span>{tags_str}
+                    <span class="company-name">{html_lib.escape(str(p.name))}</span>{tags_str}
                   </div>
                   <ul class="bullets">
-                    <li>{p.description or ''}</li>
+                    <li>{html_lib.escape(str(p.description or ''))}</li>
                   </ul>
                 </div>
                 """)
@@ -1301,8 +1398,8 @@ class ResumeService:
             for cat, names in categories.items():
                 skill_rows.append(f"""
                 <div class="skill-row">
-                  <span class="skill-category">{cat}:</span>
-                  <span class="skill-items">{', '.join(names)}</span>
+                  <span class="skill-category">{html_lib.escape(cat)}:</span>
+                  <span class="skill-items">{html_lib.escape(', '.join(names))}</span>
                 </div>
                 """)
             skills_section = f"""
@@ -1311,6 +1408,55 @@ class ResumeService:
               <div class="skills-grid">
                 {"".join(skill_rows)}
               </div>
+            </section>
+            """
+
+        education_section = ""
+        edu_entries = _normalize_education_entries(user)
+        if edu_entries:
+            edu_blocks: list[str] = []
+            for edu in edu_entries:
+                degree_html = (
+                    f'<span class="company-name">{html_lib.escape(edu["degree"])}</span>'
+                    if edu["degree"]
+                    else ""
+                )
+                inst_html = (
+                    f'<span class="role-title">{html_lib.escape(edu["institution"])}</span>'
+                    if edu["institution"]
+                    else ""
+                )
+                sep = " &mdash; " if degree_html and inst_html else ""
+                dur_html = (
+                    f'<div class="job-date">{html_lib.escape(edu["duration"])}</div>'
+                    if edu["duration"]
+                    else ""
+                )
+                stats_html = (
+                    f'<div class="edu-details">{html_lib.escape(edu["stats"])}</div>'
+                    if edu["stats"]
+                    else ""
+                )
+                awards_html = ""
+                if edu["awards"]:
+                    award_lis = "".join(
+                        f"<li>{html_lib.escape(a)}</li>" for a in edu["awards"]
+                    )
+                    awards_html = f'<ul class="bullets">{award_lis}</ul>'
+                edu_blocks.append(f"""
+                <div class="edu-block">
+                  <div class="edu-header">
+                    <div class="job-title-company">{degree_html}{sep}{inst_html}</div>
+                    {dur_html}
+                  </div>
+                  {stats_html}
+                  {awards_html}
+                </div>
+                """)
+            education_section = f"""
+            <section id="education">
+              <h2>Education</h2>
+              {"".join(edu_blocks)}
             </section>
             """
 
@@ -1343,6 +1489,8 @@ class ResumeService:
 {projects_section}
 
 {skills_section}
+
+{education_section}
 """
         css = RESUME_CSS_TEMPLATES.get(template.lower(), RESUME_CSS_TEMPLATES["modern"])
         if tight_mode:
@@ -1367,10 +1515,17 @@ class ResumeService:
 
         nodes: list[ExperienceNode] = []
         if resume.experience_node_ids:
-            nodes = (
+            fetched_nodes = (
                 db.query(ExperienceNode)
                 .filter(ExperienceNode.id.in_(resume.experience_node_ids))
                 .all()
+            )
+            order_map = {
+                str(nid): idx for idx, nid in enumerate(resume.experience_node_ids)
+            }
+            nodes = sorted(
+                fetched_nodes,
+                key=lambda n: order_map.get(str(n.id), len(order_map)),
             )
 
         node_dicts = [
@@ -1388,6 +1543,20 @@ class ResumeService:
             for n in nodes
         ]
 
+        refractions_map: dict[str, str] = {}
+        active_lens = getattr(resume, "lens", None)
+        if active_lens and resume.experience_node_ids:
+            refs = (
+                db.query(Refraction)
+                .filter(
+                    Refraction.user_id == user.id,
+                    Refraction.lens == active_lens,
+                    Refraction.source_id.in_(resume.experience_node_ids),
+                )
+                .all()
+            )
+            refractions_map = {str(r.source_id): str(r.reframed_text) for r in refs}
+
         projects: list[Project] = []
         if resume.project_ids:
             projects = (
@@ -1396,12 +1565,13 @@ class ResumeService:
 
         skills = db.query(SkillsProfile).filter(SkillsProfile.user_id == user.id).all()
 
-        grouped_exp = self._group_experience_blocks(node_dicts)
+        grouped_exp = self._group_experience_blocks(node_dicts, refractions_map)
         new_html = self.render_html(
             user=user,
             grouped_experience=grouped_exp,
             projects=projects,
             skills=skills,
+            selected_lens=active_lens,
             template=template,
             tight_mode=False,
         )
@@ -1413,6 +1583,7 @@ class ResumeService:
                 grouped_experience=grouped_exp,
                 projects=projects,
                 skills=skills,
+                selected_lens=active_lens,
                 template=template,
                 tight_mode=True,
             )
@@ -1423,7 +1594,9 @@ class ResumeService:
                     projects.pop()
                 elif len(node_dicts) > 1:
                     node_dicts.pop()
-                    grouped_exp = self._group_experience_blocks(node_dicts)
+                    grouped_exp = self._group_experience_blocks(
+                        node_dicts, refractions_map
+                    )
                 else:
                     break
                 new_html = self.render_html(
@@ -1431,17 +1604,23 @@ class ResumeService:
                     grouped_experience=grouped_exp,
                     projects=projects,
                     skills=skills,
+                    selected_lens=active_lens,
                     template=template,
                     tight_mode=True,
                 )
                 page_count = self.inspect_page_count(new_html)
 
+        resume.template = template
         resume.final_content = new_html
         db.commit()
 
+        jd_session_id = getattr(resume, "jd_session_id", None)
         return {
             "resume_id": str(resume.id),
             "user_id": str(resume.user_id),
+            "jd_session_id": str(jd_session_id) if jd_session_id else None,
+            "lens": active_lens,
+            "template": template,
             "final_content": new_html,
             "page_count": page_count,
             "is_overflowing": bool(page_count is not None and page_count > 1),

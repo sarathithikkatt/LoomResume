@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.llm_context import LLMRequestConfig, get_llm_config
 from app.core.logging import get_logger
 from app.core.security import get_current_user_id, resolve_user_id
 from app.schemas.schemas import (
@@ -22,6 +23,7 @@ router = APIRouter()
 
 DBSession = Annotated[Session, Depends(get_db)]
 AuthUserId = Annotated[str | None, Depends(get_current_user_id)]
+LLMConfigDep = Annotated[LLMRequestConfig, Depends(get_llm_config)]
 
 
 @router.post("/analyze", tags=["JD"], response_model=JDAnalyzeResponse)
@@ -29,6 +31,7 @@ async def analyze_jd(
     req: JDAnalyzeRequest,
     db: DBSession,
     auth_user_id: AuthUserId,
+    llm_config: LLMConfigDep,
 ) -> JDAnalyzeResponse:
     """Submit a job description for analysis — extracts keywords, computes embedding, creates session."""
     logger.info(f"JD analyze request for user={auth_user_id or req.user_email}")
@@ -38,6 +41,7 @@ async def analyze_jd(
             user_email=req.user_email,
             db=db,
             user_id=auth_user_id,
+            model=req.model or llm_config.model,
         )
         return JDAnalyzeResponse(
             session_id=result["session_id"],

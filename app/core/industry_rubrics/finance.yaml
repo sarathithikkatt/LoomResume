@@ -1,0 +1,78 @@
+id: finance
+name: Finance / Investment Banking / Consulting
+short_name: Finance / IB
+version: "1.0"
+description: Strict 1-page serif executive layout emphasizing deal metrics ($/%/bps), academic pedigree, and crisp analytical precision.
+preferred_templates:
+  - classic
+recommended_template: classic
+page_rules:
+  default_max_pages: 1
+  seniority_page_overrides:
+    junior: 1
+    mid: 1
+    senior: 1
+    staff: 1
+    executive: 1
+required_sections:
+  - education
+  - experience
+recommended_sections:
+  - skills
+required_links: []
+require_gpa_or_stats: true
+min_metric_density: 0.60
+preferred_metric_patterns:
+  - "\\$"
+  - "%"
+  - "\\bbps\\b"
+  - "\\b(?:ebitda|irr|moic|npv|aum|m&a|ipo|dcf)\\b"
+domain_keywords:
+  - valuation
+  - financial modeling
+  - due diligence
+  - portfolio
+  - revenue
+  - margin
+  - capital
+  - underwriting
+  - risk
+  - advisory
+cliche_phrases:
+  - responsible for
+  - helped with
+  - worked on
+  - assisted in
+  - duties included
+  - tasked with
+  - synergy
+  - think outside the box
+  - go-getter
+  - passionate
+standards:
+  - Strict 1-page classic serif layout
+  - Education and GPA / honors prominence
+  - Quantified deal and financial metrics ($, %, bps)
+  - Zero buzzword fluff or passive phrasing
+auto_detect_signals:
+  - finance
+  - investment banking
+  - private equity
+  - consulting
+  - m&a
+  - valuation
+  - dcf
+  - ebitda
+  - portfolio management
+  - asset management
+  - hedge fund
+  - analyst
+  - associate
+  - equity research
+  - fintech
+  - treasury
+llm_rubric_guidance: |
+  Audit as a Managing Director in Investment Banking / Strategy Consulting.
+  Demand strict 1-page classic serif discipline, prominent Education with GPA/honors,
+  quantified financial or operational outcomes ($, %, bps, deal size, cost savings), and zero fluff.
+  Flag overly casual language, missing financial quantification, or verbose paragraphs.

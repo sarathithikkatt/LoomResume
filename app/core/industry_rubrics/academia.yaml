@@ -1,0 +1,65 @@
+id: academia
+name: Academia / Research
+short_name: Academia / CV
+version: "1.0"
+description: Academic and research CVs prioritizing education, peer-reviewed publications, grants, and teaching experience across multiple pages.
+preferred_templates:
+  - classic
+recommended_template: classic
+page_rules:
+  default_max_pages: 5
+  seniority_page_overrides:
+    junior: 2
+    mid: 3
+    senior: 4
+    staff: 5
+    executive: 6
+required_sections:
+  - education
+  - experience
+recommended_sections:
+  - projects
+  - skills
+required_links: []
+require_gpa_or_stats: false
+min_metric_density: 0.20
+preferred_metric_patterns: []
+domain_keywords:
+  - publication
+  - peer-reviewed
+  - grant
+  - fellowship
+  - curriculum
+  - teaching
+  - conference
+  - thesis
+  - dissertation
+  - citations
+cliche_phrases:
+  - responsible for
+  - duties included
+  - helped with
+standards:
+  - Multi-page CV structure allowed for scholarly depth
+  - Education and academic pedigree prominently featured
+  - Publications, grants, fellowships, and teaching sections highlighted
+auto_detect_signals:
+  - academic
+  - university
+  - professor
+  - postdoc
+  - phd
+  - research scientist
+  - publication
+  - ieee
+  - acm
+  - neurips
+  - icml
+  - grant
+  - dissertation
+  - faculty
+  - teaching
+llm_rubric_guidance: |
+  Audit as an Academic Search Committee Chair / Principal Investigator.
+  Verify prominence of academic degrees and honors, scholarly output (publications, patents, grants,
+  citations, teaching/mentorship), and formal classic formatting without penalizing multi-page CV depth.

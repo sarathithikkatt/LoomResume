@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
   FileText,
+  KeyRound,
   Layers,
   MessageSquare,
   RefreshCw,
@@ -13,17 +14,20 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { loadLLMSettings } from "@/lib/llmSettings";
 import type {
   ChatMessage,
   GapProject,
   JDAnalysis,
   JDScore,
+  LLMSettings,
   MockInterview,
   RefractionResult,
   ResumeData,
   VaultData,
   WorkspaceTab,
 } from "@/lib/types";
+import { SettingsModal } from "./SettingsModal";
 import { AgentsTab } from "./agents/AgentsTab";
 import { ChatTab } from "./chat/ChatTab";
 import { JDMatchTab } from "./jd/JDMatchTab";
@@ -47,6 +51,8 @@ export function WorkspaceShell() {
   const [loadingVault, setLoadingVault] = useState(true);
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [llmSettings, setLlmSettings] = useState<LLMSettings>(() => loadLLMSettings());
 
   // JD Analysis & Refraction State
   const [jdText, setJdText] = useState("");
@@ -212,6 +218,8 @@ export function WorkspaceShell() {
       .getResume(urlResumeId)
       .then((res) => {
         setCurrentResume(res);
+        if (res.template) setSelectedTemplate(res.template);
+        if (res.lens) setSelectedLens(res.lens);
       })
       .catch(() => {
         setCurrentResume(null);
@@ -282,6 +290,7 @@ export function WorkspaceShell() {
         prev
           ? {
               ...prev,
+              template: res.template || templateId,
               final_content: res.final_content,
               page_count: res.page_count,
               is_overflowing: res.is_overflowing,
@@ -293,6 +302,25 @@ export function WorkspaceShell() {
     } finally {
       setSwitchingTemplate(false);
     }
+  }
+
+  async function handleApplyExpertRewrite(nodeId: string, rewrittenText: string) {
+    if (!currentResume) return;
+    await api.updateNode(nodeId, { raw_text: rewrittenText });
+    const res = await api.switchResumeTemplate(currentResume.resume_id, selectedTemplate, false);
+    setCurrentResume((prev) =>
+      prev
+        ? {
+            ...prev,
+            template: res.template || selectedTemplate,
+            final_content: res.final_content,
+            page_count: res.page_count,
+            is_overflowing: res.is_overflowing,
+          }
+        : null
+    );
+    await loadVault();
+    showToast("Applied expert rewrite to Vault and refreshed Resume Studio.");
   }
 
   return (
@@ -313,7 +341,7 @@ export function WorkspaceShell() {
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3">
           <div className="flex items-center gap-2 text-xs px-3 py-1.5 rounded-md bg-neutral-900 border border-neutral-800">
             <span
               className={`h-2 w-2 rounded-full ${
@@ -324,6 +352,20 @@ export function WorkspaceShell() {
               API &amp; DB: {apiOnline ? "Connected" : "Offline"}
             </span>
           </div>
+
+          <button
+            onClick={() => setIsSettingsOpen(true)}
+            className="flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-md bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-200 transition"
+          >
+            <KeyRound className="h-3.5 w-3.5 text-indigo-400" />
+            <span>
+              {llmSettings.model
+                ? `Model: ${llmSettings.model}`
+                : llmSettings.mode === "cloud"
+                  ? "Model & Keys (Cloud)"
+                  : "Model & Keys"}
+            </span>
+          </button>
 
           <button
             onClick={handleTriggerIngest}
@@ -414,6 +456,10 @@ export function WorkspaceShell() {
               selectedTemplate={selectedTemplate}
               switchingTemplate={switchingTemplate}
               onSwitchTemplate={handleSwitchTemplate}
+              userId={vault?.user?.id}
+              jdSessionId={jdAnalysis?.session_id || currentResume?.jd_session_id}
+              onApplyRewrite={handleApplyExpertRewrite}
+              onToast={showToast}
             />
           )}
 
@@ -451,6 +497,20 @@ export function WorkspaceShell() {
           </button>
         </div>
       )}
+
+      <SettingsModal
+        key={String(isSettingsOpen)}
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        onSaved={(next) => {
+          setLlmSettings(next);
+          showToast(
+            next.model
+              ? `LLM settings saved (${next.model}).`
+              : "LLM settings reset to server defaults."
+          );
+        }}
+      />
     </div>
   );
 }

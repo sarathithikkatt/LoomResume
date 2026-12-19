@@ -52,8 +52,16 @@ def validate_embedding_dimensions(conn: Any = None) -> None:
         """)
 
     def _check(connection: Any) -> None:
-        rows = connection.execute(query).fetchall()
+        from app.services.embedding_service import embedding_service
+
         expected = settings.EMBEDDING_DIMENSIONS
+        if embedding_service.available and embedding_service.dimensions != expected:
+            raise RuntimeError(
+                f"Embedding dimension mismatch: active provider '{embedding_service.provider_name}' "
+                f"emits {embedding_service.dimensions}-dim vectors, but settings.EMBEDDING_DIMENSIONS={expected}."
+            )
+
+        rows = connection.execute(query).fetchall()
         for row in rows:
             table_name = row[0]
             col_name = row[1]

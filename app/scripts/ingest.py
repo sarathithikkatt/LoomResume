@@ -47,11 +47,13 @@ def get_or_create_user(db: Session, profile: dict[str, Any]) -> User:
         logger.info(f"Found existing user: {email} (id={user.id})")
         user.personal_info = profile["personal_info"]
         user.summary = profile.get("summary")
+        user.education = profile.get("education")
     else:
         user = User(
             email=email,
             personal_info=profile["personal_info"],
             summary=profile.get("summary"),
+            education=profile.get("education"),
         )
         db.add(user)
         logger.info(f"Created new user: {email}")
@@ -204,6 +206,6 @@ if __name__ == "__main__":
     print(f"  Cleared:    {result['cleared']}")
     print(f"  Created:    {result['created']}")
     print(
-        f"  Embeddings: {'✅ Enabled' if result['embeddings_enabled'] else '⚠️  Disabled (no OPENAI_API_KEY)'}"
+        f"  Embeddings: {'✅ Enabled' if result['embeddings_enabled'] else '⚠️  Disabled (no embedding provider available)'}"
     )
     print("=" * 60)

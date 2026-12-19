@@ -51,6 +51,7 @@ class JDService:
         user_email: str | None,
         db: Session,
         user_id: str | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         """
         Analyze a job description: extract keywords via LLM, compute embedding, store session.
@@ -68,6 +69,7 @@ class JDService:
         logger.info(f"Analyzing JD for user={user_email} ({len(jd_text)} chars)")
         analysis = await llm_service.generate_json(
             prompt=JD_ANALYSIS_PROMPT.format(jd_text=jd_text),
+            model=model,
             system_prompt="You are an expert technical recruiter and ATS keyword optimizer.",
         )
 
