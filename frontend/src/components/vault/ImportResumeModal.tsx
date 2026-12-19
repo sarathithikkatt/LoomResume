@@ -230,6 +230,49 @@ export function ImportResumeModal({ isOpen, onClose, onImported }: ImportResumeM
                 />
               </div>
 
+              {draft.education && !Array.isArray(draft.education) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs p-3 rounded-xl bg-neutral-950 border border-neutral-800">
+                  <div>
+                    <label className="block text-neutral-400 mb-1 text-[10px] uppercase font-semibold">
+                      Education Degree
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.education.degree || ""}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          education: {
+                            ...(Array.isArray(draft.education) ? {} : draft.education),
+                            degree: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-full rounded-lg bg-neutral-900 border border-neutral-800 p-2 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-neutral-400 mb-1 text-[10px] uppercase font-semibold">
+                      Institution
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.education.institution || ""}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          education: {
+                            ...(Array.isArray(draft.education) ? {} : draft.education),
+                            institution: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-full rounded-lg bg-neutral-900 border border-neutral-800 p-2 text-white"
+                    />
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-3">
                 <h4 className="text-xs font-semibold text-neutral-300 uppercase tracking-wider">
                   Extracted Experience Bullets ({draft.experience.length} Roles)

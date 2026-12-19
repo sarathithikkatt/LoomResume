@@ -6,6 +6,7 @@ leadership, business_impact, data_engineering, security) while ensuring factual 
 via diff verification and structured retry feedback.
 """
 
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -76,6 +77,21 @@ MAX_RETRIES = 2
 
 class RefractionService:
     """Reframes experience narratives through different lenses with anti-hallucination checks."""
+
+    @staticmethod
+    def _clean_reframed_text(raw: str) -> str:
+        """Strip conversational LLM preambles and redundant leading bullet markers."""
+        text = raw.strip()
+        text = re.sub(
+            r"^(?:here\s+is\s+(?:the\s+)?reframed\s+(?:bullet(?:\s+point)?|text)\s*:?\s*|reframed\s+(?:bullet(?:\s+point)?|text)\s*:?\s*)",
+            "",
+            text,
+            flags=re.IGNORECASE,
+        ).strip()
+        text = re.sub(r"^(?:[•\-\*]\s+)+", "", text).strip()
+        if len(text) >= 2 and text[0] == text[-1] and text[0] in ('"', "'"):
+            text = text[1:-1].strip()
+        return text
 
     @staticmethod
     def _build_retry_feedback(attempt: int, verification: dict[str, Any]) -> str:
@@ -179,11 +195,12 @@ class RefractionService:
             if attempt > 0 and previous_verification is not None:
                 prompt += self._build_retry_feedback(attempt, previous_verification)
 
-            reframed_text = await llm_service.generate(
+            raw_reframed = await llm_service.generate(
                 prompt=prompt,
                 model=model,
                 temperature=round(0.50 - (attempt * 0.15), 2),
             )
+            reframed_text = self._clean_reframed_text(raw_reframed)
 
             verification = diff_service.full_verify(
                 original_text, reframed_text, user_skills=user_skills

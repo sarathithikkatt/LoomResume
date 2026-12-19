@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.v1 import agents, chats, health, ingest, jd, refraction, resume
+from app.api.v1 import agents, chats, experts, health, ingest, jd, refraction, resume
 from app.core.config import settings
 from app.core.database import init_db, validate_embedding_dimensions
 from app.core.logging import get_logger, setup_logging
@@ -45,6 +45,7 @@ app.add_middleware(
 )
 
 app.include_router(chats.router, prefix=f"{settings.API_V1_STR}/chat")
+app.include_router(experts.router, prefix=f"{settings.API_V1_STR}/experts")
 app.include_router(health.router, prefix=f"{settings.API_V1_STR}/health")
 app.include_router(agents.router, prefix=f"{settings.API_V1_STR}/agents")
 app.include_router(ingest.router, prefix=f"{settings.API_V1_STR}/ingest")

@@ -5,6 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.llm_context import LLMRequestConfig, get_llm_config
 from app.core.logging import get_logger
 from app.core.security import get_current_user_id
 from app.db.models import ExperienceNode, Project, Refraction, SkillsProfile, User
@@ -35,6 +36,7 @@ router = APIRouter()
 
 DBSession = Annotated[Session, Depends(get_db)]
 AuthUserId = Annotated[str | None, Depends(get_current_user_id)]
+LLMConfigDep = Annotated[LLMRequestConfig, Depends(get_llm_config)]
 
 
 def _resolve_vault_user(db: Session, auth_user_id: str | None) -> User | None:
@@ -87,6 +89,7 @@ def get_vault(db: DBSession, auth_user_id: AuthUserId) -> dict[str, Any]:
             "email": user.email,
             "personal_info": user.personal_info,
             "summary": user.summary,
+            "education": user.education,
         },
         "nodes": [
             {
@@ -385,6 +388,8 @@ def update_profile(
 
     if req.summary is not None:
         user.summary = req.summary
+    if "education" in req.model_fields_set:
+        user.education = req.education
 
     info = dict(user.personal_info or {})
     if req.name is not None:
@@ -409,6 +414,7 @@ def update_profile(
         "email": user.email,
         "personal_info": user.personal_info,
         "summary": user.summary,
+        "education": user.education,
     }
 
 
@@ -418,13 +424,14 @@ def update_profile(
 @router.post("/parse-resume", tags=["Ingest"], response_model=ParsedProfileSchema)
 async def parse_resume(
     auth_user_id: AuthUserId,  # noqa: ARG001
+    llm_config: LLMConfigDep,
     file: Annotated[UploadFile, File(...)],
 ) -> ParsedProfileSchema:
     """
     Parse an uploaded PDF or DOCX resume into a structured profile draft
     without immediately overwriting the database.
     """
-    return await resume_parser_service.parse_upload(file)
+    return await resume_parser_service.parse_upload(file, model=llm_config.model)
 
 
 @router.post("/commit-profile", tags=["Ingest"], response_model=CommitProfileResponse)
@@ -470,6 +477,7 @@ def commit_profile(
         personal_info["email"] = str(user.email)
     user.personal_info = personal_info
     user.summary = profile.summary
+    user.education = profile_dict.get("education")
     db.flush()
 
     clear_user_data(db, user.id)

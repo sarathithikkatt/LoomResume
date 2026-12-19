@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.llm_context import LLMRequestConfig, get_llm_config, use_llm_config
 from app.core.logging import get_logger
 from app.core.security import get_current_user_id, resolve_user_id
 from app.core.sse import SSE_HEADERS, format_sse_event
@@ -23,6 +24,7 @@ router = APIRouter()
 
 DBSession = Annotated[Session, Depends(get_db)]
 AuthUserId = Annotated[str | None, Depends(get_current_user_id)]
+LLMConfigDep = Annotated[LLMRequestConfig, Depends(get_llm_config)]
 
 
 # ── Request/Response Models ─────────────────────────────────────────
@@ -77,6 +79,7 @@ async def refract(
     req: RefractRequest,
     db: DBSession,
     auth_user_id: AuthUserId,
+    llm_config: LLMConfigDep,
 ) -> RefractResponse:
     """Refract a single experience node through a specified lens."""
     effective_user_id = resolve_user_id(auth_user_id, req.user_id, db)
@@ -87,7 +90,7 @@ async def refract(
             lens=req.lens,
             user_id=effective_user_id,
             db=db,
-            model=req.model,
+            model=req.model or llm_config.model,
         )
         return RefractResponse(**result)
     except ValueError as e:
@@ -103,6 +106,7 @@ async def refract_for_jd(
     req: RefractForJDRequest,
     db: DBSession,
     auth_user_id: AuthUserId,
+    llm_config: LLMConfigDep,
 ) -> JDRefractResponse:
     """Refract all matching experience nodes for a JD session."""
     effective_user_id = resolve_user_id(auth_user_id, req.user_id, db)
@@ -116,7 +120,7 @@ async def refract_for_jd(
             db=db,
             lens=req.lens,
             top_k=req.top_k,
-            model=req.model,
+            model=req.model or llm_config.model,
         )
         return JDRefractResponse(**result)
     except ValueError as e:
@@ -133,6 +137,7 @@ async def stream_refract_for_jd(
     request: Request,
     db: DBSession,
     auth_user_id: AuthUserId,
+    llm_config: LLMConfigDep,
 ) -> StreamingResponse:
     """Stream batch JD node refraction progress and results over Server-Sent Events."""
     effective_user_id = resolve_user_id(auth_user_id, req.user_id, db)
@@ -163,114 +168,119 @@ async def stream_refract_for_jd(
         top_k=req.top_k,
     )
 
+    effective_model = req.model or llm_config.model
+
     async def _event_stream() -> AsyncIterator[str]:
-        yield format_sse_event(
-            "started",
-            {
-                "jd_session_id": session_id,
-                "lens": selected_lens,
-                "total_matches": len(matches),
-            },
-        )
-
-        results: list[dict[str, Any]] = []
-        for idx, match in enumerate(matches):
-            if await request.is_disconnected():
-                return
-
-            node_id = str(match["node_id"])
+        with use_llm_config(llm_config):
             yield format_sse_event(
-                "node_started",
+                "started",
                 {
-                    "index": idx,
-                    "total": len(matches),
-                    "node_id": node_id,
-                    "company": match.get("company"),
-                    "role": match.get("role"),
+                    "jd_session_id": session_id,
+                    "lens": selected_lens,
+                    "total_matches": len(matches),
                 },
             )
 
-            progress_q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+            results: list[dict[str, Any]] = []
+            for idx, match in enumerate(matches):
+                if await request.is_disconnected():
+                    return
 
-            async def _on_progress(
-                evt: dict[str, Any],
-                _q: asyncio.Queue[dict[str, Any]] = progress_q,
-                _idx: int = idx,
-            ) -> None:
-                await _q.put({"index": _idx, "total": len(matches), **evt})
-
-            task = asyncio.create_task(
-                refraction_service.refract(
-                    experience_node_id=node_id,
-                    lens=selected_lens,
-                    user_id=effective_user_id,
-                    db=db,
-                    model=req.model,
-                    on_progress=_on_progress,
+                node_id = str(match["node_id"])
+                yield format_sse_event(
+                    "node_started",
+                    {
+                        "index": idx,
+                        "total": len(matches),
+                        "node_id": node_id,
+                        "company": match.get("company"),
+                        "role": match.get("role"),
+                    },
                 )
-            )
-            try:
-                while not task.done():
-                    if await request.is_disconnected():
-                        task.cancel()
+
+                progress_q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+                async def _on_progress(
+                    evt: dict[str, Any],
+                    _q: asyncio.Queue[dict[str, Any]] = progress_q,
+                    _idx: int = idx,
+                ) -> None:
+                    await _q.put({"index": _idx, "total": len(matches), **evt})
+
+                task = asyncio.create_task(
+                    refraction_service.refract(
+                        experience_node_id=node_id,
+                        lens=selected_lens,
+                        user_id=effective_user_id,
+                        db=db,
+                        model=effective_model,
+                        on_progress=_on_progress,
+                    )
+                )
+                try:
+                    while not task.done():
+                        if await request.is_disconnected():
+                            task.cancel()
+                            try:
+                                await task
+                            except asyncio.CancelledError:
+                                pass
+                            return
                         try:
-                            await task
-                        except asyncio.CancelledError:
+                            evt = await asyncio.wait_for(progress_q.get(), timeout=0.05)
+                            yield format_sse_event("progress", evt)
+                        except TimeoutError:
                             pass
-                        return
-                    try:
-                        evt = await asyncio.wait_for(progress_q.get(), timeout=0.05)
-                        yield format_sse_event("progress", evt)
-                    except TimeoutError:
-                        pass
 
-                while not progress_q.empty():
-                    yield format_sse_event("progress", progress_q.get_nowait())
+                    while not progress_q.empty():
+                        yield format_sse_event("progress", progress_q.get_nowait())
 
-                res = await task
-                res["match_similarity"] = match.get("similarity")
-                results.append(res)
-                yield format_sse_event(
-                    "node_complete",
-                    {
-                        "index": idx,
-                        "total": len(matches),
-                        "node_id": node_id,
-                        "result": res,
-                    },
-                )
-            except asyncio.CancelledError:
-                task.cancel()
-                return
-            except Exception as e:
-                logger.error(f"Streamed refraction failed for node {node_id}: {e}")
-                results.append(
-                    {
-                        "source_id": node_id,
-                        "error": str(e),
-                        "match_similarity": match.get("similarity"),
-                    }
-                )
-                yield format_sse_event(
-                    "error",
-                    {
-                        "index": idx,
-                        "total": len(matches),
-                        "node_id": node_id,
-                        "error": str(e),
-                    },
-                )
+                    res = await task
+                    res["match_similarity"] = match.get("similarity")
+                    results.append(res)
+                    yield format_sse_event(
+                        "node_complete",
+                        {
+                            "index": idx,
+                            "total": len(matches),
+                            "node_id": node_id,
+                            "result": res,
+                        },
+                    )
+                except asyncio.CancelledError:
+                    task.cancel()
+                    return
+                except Exception as e:
+                    logger.error(f"Streamed refraction failed for node {node_id}: {e}")
+                    results.append(
+                        {
+                            "source_id": node_id,
+                            "error": str(e),
+                            "match_similarity": match.get("similarity"),
+                        }
+                    )
+                    yield format_sse_event(
+                        "error",
+                        {
+                            "index": idx,
+                            "total": len(matches),
+                            "node_id": node_id,
+                            "error": str(e),
+                        },
+                    )
 
-        yield format_sse_event(
-            "done",
-            {
-                "jd_session_id": session_id,
-                "lens": selected_lens,
-                "total_matches": len(matches),
-                "successful_refractions": sum(1 for r in results if "error" not in r),
-                "refractions": results,
-            },
-        )
+            yield format_sse_event(
+                "done",
+                {
+                    "jd_session_id": session_id,
+                    "lens": selected_lens,
+                    "total_matches": len(matches),
+                    "successful_refractions": sum(
+                        1 for r in results if "error" not in r
+                    ),
+                    "refractions": results,
+                },
+            )
 
     return StreamingResponse(
         _event_stream(),

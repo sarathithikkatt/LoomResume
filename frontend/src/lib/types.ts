@@ -1,5 +1,13 @@
 export type WorkspaceTab = "vault" | "jd" | "resume" | "gap" | "chat";
 
+export interface EducationEntry {
+  degree?: string;
+  institution?: string;
+  duration?: string;
+  stats?: string;
+  awards?: string[];
+}
+
 export interface PersonalInfo {
   name?: string;
   label?: string;
@@ -8,6 +16,7 @@ export interface PersonalInfo {
   location?: string;
   linkedin?: string;
   github?: string;
+  portfolio?: string;
 }
 
 export interface VaultNode {
@@ -38,6 +47,7 @@ export interface VaultData {
     email: string;
     personal_info: PersonalInfo;
     summary?: string;
+    education?: EducationEntry | EducationEntry[] | null;
   } | null;
   nodes: VaultNode[];
   projects: VaultProject[];
@@ -70,6 +80,7 @@ export interface ParsedProfileDraft {
     tags: string[];
   }>;
   skills: Record<string, string[]>;
+  education?: EducationEntry | EducationEntry[] | null;
 }
 
 export interface CommitProfileResponse {
@@ -196,4 +207,83 @@ export interface SSEEnvelope<T = Record<string, unknown>> {
   type: string;
   [key: string]: unknown;
   result?: T;
+}
+
+export type LLMMode = "self_hosted" | "cloud";
+
+export type CloudProvider = "openai" | "anthropic" | "gemini" | "deepseek" | "openrouter";
+
+export interface LLMSettings {
+  mode: LLMMode;
+  provider: CloudProvider;
+  model: string;
+  apiKey: string;
+  baseUrl: string;
+  persistInLocalStorage: boolean;
+}
+
+export interface IndustryField {
+  id: string;
+  name: string;
+  short_name: string;
+  version: string;
+  description: string;
+  preferred_templates: string[];
+  recommended_template: string;
+  standards: string[];
+  required_sections: string[];
+  page_rules: {
+    default_max_pages: number;
+    seniority_page_overrides?: Record<string, number>;
+  };
+}
+
+export interface DeterministicCheckItem {
+  id: string;
+  label: string;
+  passed: boolean;
+  severity: "critical" | "warning" | "info" | string;
+  detail: string;
+  action_type?: string | null;
+}
+
+export interface ExpertLineSuggestion {
+  node_id: string;
+  company: string;
+  role: string;
+  original_bullet: string;
+  suggested_rewrite: string;
+  rationale: string;
+  verified: boolean;
+}
+
+export interface ExpertAction {
+  action_type: string;
+  label: string;
+  description: string;
+  template?: string | null;
+  node_id?: string | null;
+  suggested_rewrite?: string | null;
+}
+
+export interface ExpertReview {
+  resume_id: string;
+  industry: string;
+  industry_name: string;
+  detected_industry: string;
+  seniority_level: string;
+  industry_score: number;
+  sub_scores: {
+    formatting_and_standards: number;
+    impact_quantification: number;
+    domain_vocabulary: number;
+    seniority_calibration: number;
+  };
+  summary: string;
+  deterministic_checks: DeterministicCheckItem[];
+  metrics_summary: Record<string, unknown>;
+  critical_issues: string[];
+  line_suggestions: ExpertLineSuggestion[];
+  recommended_template: string;
+  recommended_actions: ExpertAction[];
 }

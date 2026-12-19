@@ -1,0 +1,73 @@
+id: sales_growth
+name: Sales / Growth / Marketing
+short_name: Sales & Growth
+version: "1.0"
+description: Quota-driven commercial resumes centered on attainment percentages, pipeline generated, CAC/LTV/ROAS, and territory ownership.
+preferred_templates:
+  - modern
+  - executive
+recommended_template: executive
+page_rules:
+  default_max_pages: 1
+  seniority_page_overrides:
+    junior: 1
+    mid: 1
+    senior: 1
+    staff: 1
+    executive: 2
+required_sections:
+  - experience
+recommended_sections:
+  - summary
+  - skills
+required_links: []
+require_gpa_or_stats: false
+min_metric_density: 0.65
+preferred_metric_patterns:
+  - "\\$"
+  - "%"
+domain_keywords:
+  - quota
+  - pipeline
+  - arr
+  - cac
+  - ltv
+  - roas
+  - territory
+  - conversion
+  - revenue
+  - expansion
+cliche_phrases:
+  - responsible for
+  - helped with
+  - worked on
+  - people person
+  - self-starter
+  - dynamic communicator
+  - results-driven
+standards:
+  - Quota attainment (% to target) clearly stated
+  - Pipeline generated and closed revenue ($) quantified
+  - Growth efficiency metrics (CAC, LTV, ROAS, payback)
+  - Clear territory, segment, or acquisition channel ownership
+auto_detect_signals:
+  - sales
+  - account executive
+  - business development
+  - quota
+  - pipeline
+  - arr
+  - revenue growth
+  - growth marketing
+  - demand generation
+  - cac
+  - ltv
+  - roas
+  - crm
+  - hubspot
+  - salesforce
+  - enterprise sales
+llm_rubric_guidance: |
+  Audit as a Chief Revenue Officer (CRO) / VP of Growth.
+  Require concrete commercial metrics: quota attainment %, pipeline created, ACV/ARR closed,
+  net dollar retention, CAC/LTV, or ROAS. Flag generic soft skills lacking revenue numbers.

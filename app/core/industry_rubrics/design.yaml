@@ -1,0 +1,66 @@
+id: design
+name: Product Design / UX
+short_name: Design / UX
+version: "1.0"
+description: Portfolio-anchored design resumes linking user research, craft execution, design systems, and measurable user outcomes.
+preferred_templates:
+  - modern
+recommended_template: modern
+page_rules:
+  default_max_pages: 1
+  seniority_page_overrides:
+    junior: 1
+    mid: 1
+    senior: 1
+    staff: 2
+    executive: 2
+required_sections:
+  - experience
+  - skills
+recommended_sections:
+  - summary
+  - projects
+required_links:
+  - portfolio
+require_gpa_or_stats: false
+min_metric_density: 0.40
+preferred_metric_patterns: []
+domain_keywords:
+  - user research
+  - usability
+  - design system
+  - figma
+  - prototype
+  - wireframe
+  - accessibility
+  - wcag
+  - conversion
+  - task completion
+cliche_phrases:
+  - responsible for
+  - worked on
+  - made it look good
+  - pixel perfect
+  - duties included
+standards:
+  - Portfolio URL prominently linked at top of resume
+  - Clear user research -> design iteration -> measurable outcome framing
+  - Clarity on design toolset and design-system governance
+auto_detect_signals:
+  - ux
+  - ui/ux
+  - product designer
+  - user research
+  - usability
+  - figma
+  - design system
+  - interaction design
+  - wireframe
+  - prototyping
+  - accessibility
+  - wcag
+  - case study
+llm_rubric_guidance: |
+  Audit as a Design Director / Staff Product Designer.
+  Ensure portfolio link visibility, user research -> design decision -> measurable product outcome
+  storytelling (task success, adoption, accessibility, conversion), and clear tooling/systems ownership.

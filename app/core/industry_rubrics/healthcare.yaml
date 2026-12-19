@@ -1,0 +1,67 @@
+id: healthcare
+name: Healthcare / Clinical / Biotech
+short_name: Healthcare
+version: "1.0"
+description: Clinical and life-sciences CVs prioritizing licensure, patient/clinical settings, regulatory compliance, and multi-page thoroughness.
+preferred_templates:
+  - classic
+recommended_template: classic
+page_rules:
+  default_max_pages: 3
+  seniority_page_overrides:
+    junior: 2
+    mid: 2
+    senior: 3
+    staff: 3
+    executive: 4
+required_sections:
+  - education
+  - experience
+recommended_sections:
+  - skills
+  - summary
+required_links: []
+require_gpa_or_stats: false
+min_metric_density: 0.25
+preferred_metric_patterns: []
+domain_keywords:
+  - clinical
+  - patient
+  - hipaa
+  - fda
+  - gxp
+  - protocol
+  - licensure
+  - certification
+  - triage
+  - compliance
+cliche_phrases:
+  - responsible for
+  - helped with
+  - duties included
+  - tasked with
+standards:
+  - Licensure, board certifications, and credentials clearly surfaced
+  - Clinical settings, patient populations, or trial phases specified
+  - Regulatory compliance highlighted (HIPAA, FDA, GxP, IRB)
+  - Multi-page CV format permitted for clinical depth
+auto_detect_signals:
+  - clinical
+  - healthcare
+  - hospital
+  - patient
+  - hipaa
+  - fda
+  - gxp
+  - medical
+  - biotech
+  - pharma
+  - nursing
+  - physician
+  - clinical trial
+  - ehr
+  - epic
+llm_rubric_guidance: |
+  Audit as a Clinical Operations Director / Medical Affairs Reviewer.
+  Verify prominence of academic credentials, certifications/licensure, clinical or regulatory settings
+  (HIPAA, FDA, GxP), and patient/trial safety outcomes while allowing multi-page clinical CV depth.

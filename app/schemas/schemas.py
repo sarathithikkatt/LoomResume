@@ -23,6 +23,7 @@ class ChatResponse(BaseModel):
 class JDAnalyzeRequest(BaseModel):
     jd_text: str
     user_email: str | None = None
+    model: str | None = None
 
 
 class JDAnalyzeResponse(BaseModel):
@@ -80,6 +81,9 @@ class ResumeSwitchTemplateRequest(BaseModel):
 class ResumeDetailResponse(BaseModel):
     resume_id: str
     user_id: str
+    jd_session_id: str | None = None
+    lens: str | None = None
+    template: str = "modern"
     final_content: str
     page_count: int | None = None
     is_overflowing: bool = False
@@ -134,6 +138,7 @@ class UserProfileUpdate(BaseModel):
     linkedin: str | None = None
     github: str | None = None
     summary: str | None = None
+    education: dict[str, Any] | list[dict[str, Any]] | None = None
 
 
 # ── Agent Schemas ───────────────────────────────────────────────────
@@ -201,7 +206,7 @@ class ParsedProfileSchema(BaseModel):
     experience: list[ParsedExperienceEntry] = Field(default_factory=list)
     projects: list[ParsedProjectEntry] = Field(default_factory=list)
     skills: dict[str, list[str]] = Field(default_factory=dict)
-    education: dict[str, Any] | None = None
+    education: dict[str, Any] | list[dict[str, Any]] | None = None
 
 
 class CommitProfileResponse(BaseModel):
@@ -210,3 +215,84 @@ class CommitProfileResponse(BaseModel):
     user_email: str
     created: dict[str, int]
     embeddings_enabled: bool
+
+
+# ── Industry Expert Schemas ─────────────────────────────────────────
+
+
+class IndustryFieldSummary(BaseModel):
+    id: str
+    name: str
+    short_name: str
+    version: str
+    description: str
+    preferred_templates: list[str]
+    recommended_template: str
+    standards: list[str]
+    required_sections: list[str]
+    page_rules: dict[str, Any]
+
+
+class IndustryFieldsResponse(BaseModel):
+    fields: list[IndustryFieldSummary]
+
+
+class ExpertReviewRequest(BaseModel):
+    resume_id: str
+    industry: str = "auto"
+    seniority_level: str = "mid"
+    jd_session_id: str | None = None
+    user_id: str | None = None
+    model: str | None = None
+
+
+class DeterministicCheckItem(BaseModel):
+    id: str
+    label: str
+    passed: bool
+    severity: str = "warning"
+    detail: str
+    action_type: str | None = None
+
+
+class ExpertLineSuggestion(BaseModel):
+    node_id: str
+    company: str = ""
+    role: str = ""
+    original_bullet: str
+    suggested_rewrite: str
+    rationale: str
+    verified: bool = True
+
+
+class ExpertAction(BaseModel):
+    action_type: str
+    label: str
+    description: str = ""
+    template: str | None = None
+    node_id: str | None = None
+    suggested_rewrite: str | None = None
+
+
+class ExpertReviewSubScores(BaseModel):
+    formatting_and_standards: int = Field(ge=0, le=100)
+    impact_quantification: int = Field(ge=0, le=100)
+    domain_vocabulary: int = Field(ge=0, le=100)
+    seniority_calibration: int = Field(ge=0, le=100)
+
+
+class ExpertReviewResponse(BaseModel):
+    resume_id: str
+    industry: str
+    industry_name: str
+    detected_industry: str
+    seniority_level: str
+    industry_score: int = Field(ge=0, le=100)
+    sub_scores: ExpertReviewSubScores
+    summary: str
+    deterministic_checks: list[DeterministicCheckItem]
+    metrics_summary: dict[str, Any]
+    critical_issues: list[str]
+    line_suggestions: list[ExpertLineSuggestion]
+    recommended_template: str
+    recommended_actions: list[ExpertAction]

@@ -80,6 +80,13 @@ Return a JSON object matching this exact schema:
         "languages": ["Python", "Go"],
         "frameworks": ["FastAPI", "React"],
         "cloud_infra": ["AWS", "Docker"]
+    }},
+    "education": {{
+        "degree": "B.S. in Computer Science",
+        "institution": "University Name",
+        "duration": "2018 - 2022",
+        "stats": "GPA: 3.8 / 4.0",
+        "awards": ["Dean's List"]
     }}
 }}
 
@@ -245,18 +252,29 @@ class ResumeParserService:
             if cleaned_items:
                 clean_skills["technical_skills"] = cleaned_items
 
+        raw_edu = raw.get("education")
+        clean_edu: dict[str, Any] | list[dict[str, Any]] | None = None
+        if isinstance(raw_edu, dict) and any(
+            str(v or "").strip() for v in raw_edu.values()
+        ):
+            clean_edu = raw_edu
+        elif isinstance(raw_edu, list):
+            items = [e for e in raw_edu if isinstance(e, dict)]
+            if items:
+                clean_edu = items
+
         return {
             "personal_info": clean_pi,
             "summary": str(raw.get("summary") or ""),
             "experience": clean_exp,
             "projects": clean_projects,
             "skills": clean_skills,
-            "education": (
-                raw.get("education") if isinstance(raw.get("education"), dict) else None
-            ),
+            "education": clean_edu,
         }
 
-    async def parse_upload(self, upload: UploadFile) -> ParsedProfileSchema:
+    async def parse_upload(
+        self, upload: UploadFile, model: str | None = None
+    ) -> ParsedProfileSchema:
         """Validate, extract text, and parse an uploaded resume into ParsedProfileSchema."""
         ext = self.validate_extension_and_mime(upload.filename, upload.content_type)
         raw_bytes = await self.read_bounded_bytes(upload)
@@ -284,6 +302,7 @@ class ResumeParserService:
         )
         raw_json = await llm_service.generate_json(
             prompt=PARSE_RESUME_PROMPT.format(resume_text=extracted[:15000]),
+            model=model,
             system_prompt="You are a precise resume parser that outputs clean JSON matching master_profile.json.",
         )
         sanitized = self._sanitize_llm_payload(raw_json)

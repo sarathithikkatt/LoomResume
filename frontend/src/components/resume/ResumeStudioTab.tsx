@@ -3,14 +3,58 @@
 import { Download, FileText } from "lucide-react";
 import { api } from "@/lib/api";
 import type { ResumeData } from "@/lib/types";
+import { IndustryExpertPanel } from "./IndustryExpertPanel";
 import { OverflowBanner } from "./OverflowBanner";
 import { TemplateSwitcher } from "./TemplateSwitcher";
+
+/**
+ * Scope compiled resume CSS to `.resume-preview` so embedded `header`, `h1`, `h2`,
+ * and reset rules never leak onto the surrounding dark-mode application shell.
+ */
+function scopeResumePreviewHtml(rawHtml: string): string {
+  if (!rawHtml.includes("<style")) {
+    return rawHtml;
+  }
+  const scoped = rawHtml.replace(
+    /<style[^>]*>([\s\S]*?)<\/style>/gi,
+    (_match, cssText: string) => {
+      const cleaned = cssText
+        .replace(/@page\s*\{[\s\S]*?\}/gi, "")
+        .replace(/\*\s*\{[\s\S]*?\}/g, "");
+      const rewritten = cleaned.replace(
+        /(^|\})\s*([^{}@]+?)\s*\{/g,
+        (_ruleMatch, boundary: string, selectorGroup: string) => {
+          const prefixed = selectorGroup
+            .split(",")
+            .map((sel) => {
+              const s = sel.trim();
+              if (!s) return s;
+              if (s === "body") return ".resume-preview";
+              if (s.startsWith(".resume-preview")) return s;
+              return `.resume-preview ${s}`;
+            })
+            .filter(Boolean)
+            .join(", ");
+          return `${boundary}\n${prefixed} {`;
+        }
+      );
+      return `<style>${rewritten}\n.resume-preview ul.bullets { list-style-type: disc; }</style>`;
+    }
+  );
+  return scoped
+    .replace(/<!DOCTYPE[^>]*>/gi, "")
+    .replace(/<\/?(?:html|head|body)[^>]*>/gi, "");
+}
 
 interface ResumeStudioTabProps {
   currentResume: ResumeData | null;
   selectedTemplate: string;
   switchingTemplate: boolean;
   onSwitchTemplate: (templateId: string, autoFit?: boolean) => Promise<void>;
+  userId?: string;
+  jdSessionId?: string;
+  onApplyRewrite?: (nodeId: string, rewrittenText: string) => Promise<void>;
+  onToast?: (message: string) => void;
 }
 
 export function ResumeStudioTab({
@@ -18,9 +62,13 @@ export function ResumeStudioTab({
   selectedTemplate,
   switchingTemplate,
   onSwitchTemplate,
+  userId,
+  jdSessionId,
+  onApplyRewrite,
+  onToast,
 }: ResumeStudioTabProps) {
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="max-w-7xl mx-auto space-y-6">
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-bold text-white">Resume Studio</h2>
@@ -64,11 +112,27 @@ export function ResumeStudioTab({
       )}
 
       {currentResume ? (
-        <div className="bg-white rounded-xl shadow-2xl p-8 border border-neutral-200 overflow-hidden text-neutral-900">
-          <div
-            dangerouslySetInnerHTML={{ __html: currentResume.final_content }}
-            className="resume-preview"
-          />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-7 bg-white rounded-xl shadow-2xl p-8 border border-neutral-200 overflow-hidden text-neutral-900">
+            <div
+              dangerouslySetInnerHTML={{
+                __html: scopeResumePreviewHtml(currentResume.final_content),
+              }}
+              className="resume-preview"
+            />
+          </div>
+          <div className="lg:col-span-5">
+            <IndustryExpertPanel
+              currentResume={currentResume}
+              selectedTemplate={selectedTemplate}
+              switchingTemplate={switchingTemplate}
+              userId={userId}
+              jdSessionId={jdSessionId}
+              onSwitchTemplate={onSwitchTemplate}
+              onApplyRewrite={onApplyRewrite}
+              onToast={onToast}
+            />
+          </div>
         </div>
       ) : (
         <div className="p-16 text-center rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-500 space-y-3">

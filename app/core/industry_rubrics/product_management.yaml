@@ -1,0 +1,69 @@
+id: product_management
+name: Product Management
+short_name: Product Mgmt
+version: "1.0"
+description: Outcome-over-output product narratives highlighting retention, revenue, conversion, DAU/MAU, and cross-functional leadership.
+preferred_templates:
+  - modern
+  - executive
+recommended_template: modern
+page_rules:
+  default_max_pages: 1
+  seniority_page_overrides:
+    junior: 1
+    mid: 1
+    senior: 1
+    staff: 2
+    executive: 2
+required_sections:
+  - experience
+recommended_sections:
+  - summary
+  - education
+  - skills
+required_links: []
+require_gpa_or_stats: false
+min_metric_density: 0.55
+preferred_metric_patterns: []
+domain_keywords:
+  - retention
+  - conversion
+  - revenue
+  - roadmap
+  - dau
+  - mau
+  - funnel
+  - launch
+  - cross-functional
+  - adoption
+cliche_phrases:
+  - responsible for
+  - helped with
+  - worked on
+  - tasked with
+  - managed day-to-day
+  - acted as liaison
+  - wore many hats
+standards:
+  - Outcome over output (retention, revenue, conversion, DAU/MAU)
+  - Clear cross-functional scope across Engineering, Design, and GTM
+  - Concrete launch metrics and business impact
+auto_detect_signals:
+  - product manager
+  - product management
+  - roadmap
+  - prd
+  - retention
+  - conversion
+  - funnel
+  - activation
+  - monetization
+  - gtm
+  - stakeholder
+  - experimentation
+  - a/b testing
+  - kpi
+llm_rubric_guidance: |
+  Audit as a VP of Product at a top product-led organization.
+  Reward bullets that prove customer and business outcomes (conversion lift, ARR, retention, activation)
+  rather than merely shipping features ("output"). Check for cross-functional scope and prioritization clarity.
